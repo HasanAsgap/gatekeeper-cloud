@@ -80,6 +80,7 @@ class Policy:
     block_at: int
     escalate_at: int
     weights: dict[str, int]
+    diff_too_large_lines: int = 300
 
     @classmethod
     def load(cls, path: str | None = None) -> "Policy":
@@ -98,6 +99,7 @@ class Policy:
             block_at=int(risk.get("block_at", 80)),
             escalate_at=int(risk.get("escalate_at", 40)),
             weights=dict(risk.get("weights", {})),
+            diff_too_large_lines=int(risk.get("diff_too_large_lines", 300)),
         )
 
     def is_protected_path(self, path: str) -> bool:

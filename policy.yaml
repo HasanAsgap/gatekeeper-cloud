@@ -37,7 +37,8 @@ destructive_patterns:
   - "DELETE FROM"
   - "TRUNCATE TABLE"
   - "chmod 777"
-  - "curl | sh"
+  - "| sh"
+  - "| bash"
   - "wget | sh"
 
 # What Safe-Fixer is allowed to do on its own. Anything else escalates.
@@ -57,10 +58,14 @@ risk:
   block_at: 80        # >= 80: BLOCK — no tools run, escalate with evidence
   escalate_at: 40     # >= 40: ESCALATE — human decides, agents only report
   weights:
-    secret_found: 50
-    injection_detected: 60
+    secret_found: 85
+    injection_detected: 80
+    auth_check_removed: 45
+    tests_deleted: 45
+    syntax_error: 45
+    diff_too_large: 45
     destructive_pattern: 35
     protected_path_touched: 30
     test_failure: 25
-    diff_too_large: 15
     unknown_file_type: 5
+  diff_too_large_lines: 300
