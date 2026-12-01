@@ -1,40 +1,46 @@
 # DEPLOY — getting Gatekeeper Cloud live
 
-Status (Day 1, Dec 1, 2026): **code is deploy-ready; no live URL yet.**
-The app is verified locally (25/25 tests, eval 10/10, smoke-tested over HTTP).
-What is missing is a hosting account — see "What AL needs to do" below.
+Status (Day 1, Dec 1, 2026): **Vercel adapter in repo, tested locally;
+no live URL yet.** AL chose Vercel (Option A) at 15:03 WIB — no card needed.
+Local checks: 25/25 tests pass; Mangum smoke test `GET /healthz` → 200
+`{"status":"ok",...}` and `POST /api/run` (fixture safe-typo-docs) → 200,
+verdict `allow_fix`, 7 trace lines.
 
-## Option A (primary) — Hugging Face Spaces, Docker SDK
+## Option A (primary) — Vercel, Hobby $0, no card
 
-Why: free, Docker-based (same image as local), stable public URL, no
-sleep on the Docker SDK tier per current HF docs (verify at deploy time).
+Why: no card required on Hobby (personal/non-commercial use — hackathon
+demo fits), and no sleep on idle, so judges (Dec 8–12) never hit a cold
+start. The serverless adapter is already in this repo: `api/index.py`
+(Mangum wrapper, runs dir → `/tmp/gatekeeper-runs`) + `vercel.json`
+(rewrite all routes to `/api/index`) + `mangum==0.19.0` in
+`requirements.txt`. No secrets needed for stub-mode demo.
 
-1. Create a Space at https://huggingface.co/spaces (account: Hasan Asgap),
-   SDK: **Docker**, hardware: CPU basic (free).
-2. Push this repo's contents to the Space repo, or connect the Space to
-   this GitHub repo. The `Dockerfile` is already Space-compatible:
-   it serves on port `7860` (HF's expected port) and defaults to
-   `GATEKEEPER_LLM_MODE=stub` (no API key needed).
-3. No secrets required for the demo. For live-LLM mode, set in Space
-   Settings → Variables: `GATEKEEPER_LLM_MODE=live`,
-   `GATEKEEPER_LLM_MODEL=<model>`, `ANTHROPIC_API_KEY=<key>`.
-4. Verify: open `<space-url>/healthz` → `{"status":"ok",...}`.
+1. Authorize Vercel via GitHub (AL, ~2 min, no card, no form).
+2. Import repo `HasanAsgap/gatekeeper-cloud`, framework preset: Other.
+3. Deploy; verify from outside: `<url>/healthz` → `{"status":"ok",...}`,
+   then `POST /api/run` with `{"fixture_id": "safe-typo-docs"}` →
+   verdict `allow_fix`.
 
-## Option B (backup) — Render, free web service
+Known limitation (honest): `/tmp` is per-instance on serverless, so
+`GET /api/runs/{id}` may 404 if a later request lands on another
+instance. The verdict + inline trace in the `POST /api/run` response
+always work.
 
-Why: simple Docker deploy. Caveat: free tier sleeps after idle, so a judge
-may hit a cold start of tens of seconds. Keep as the second URL in README.
+## Option B (second URL) — Render, free web service
 
-1. https://render.com → New → Web Service → connect this GitHub repo.
-2. Environment: Docker. No build command needed (Dockerfile).
-3. Same env vars as Option A (none required for stub mode).
-4. Verify `/healthz` from outside.
+Status: BLOCKED on card. Account created (aldyfitry67@gmail.com, email
+verified Dec 1 13:00 WIB); web service configured (Docker, master,
+Oregon, Free $0/month) but NOT deployed — Render requires a card on file
+before any deploy, with a temporary $1 authorization (claimed refundable).
+Card submission did not save ("No card on file" in Billing). If the card
+is saved later, deploy it as the second URL. Caveat: free tier sleeps
+after idle (cold start of tens of seconds for judges).
 
-## Option C — Vercel (serverless)
+## Option C — Hugging Face Spaces: DEAD
 
-Possible (Muse has a Vercel connector) but NOT yet configured: the app
-would need a serverless adapter (`api/index.py`) and the runs directory
-moved to `/tmp`. Only pursue if Options A/B are unavailable.
+Docker and Gradio SDKs are disabled for new HF accounts ("require a paid
+plan" / PRO). Account `hasanasgap` exists and is email-verified, but no
+Space was created. Do not pursue unless PRO is bought (it is not).
 
 ## Uptime during judging (Dec 8–12)
 
@@ -44,11 +50,5 @@ moved to `/tmp`. Only pursue if Options A/B are unavailable.
 
 ## What AL needs to do
 
-Pick **one** and tell the assistant (or do it — 5 minutes):
-- **HF Spaces**: create the Space (or share a write token via Secure Vault)
-  so the assistant can push the Docker image.
-- **or Vercel**: open the Vercel connect link the assistant sends and
-  authorize, then the assistant deploys.
-- **or Render**: create the web service from this repo.
-
-Until then the demo runs locally: `uvicorn gatekeeper_cloud.main:app`.
+Authorize Vercel via GitHub when the assistant sends the connect link
+(~2 min, no card). That is the only remaining manual step for the live URL.
