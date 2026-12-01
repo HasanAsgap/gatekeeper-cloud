@@ -23,6 +23,7 @@ import sys
 import time
 
 from .fixtures import fixture_to_pr, load_fixtures
+from .llm import resolve_llm_config
 from .orchestrator import Orchestrator
 from .policy import Policy
 
@@ -70,9 +71,64 @@ def run_benchmark(workers: int = 8, iterations: int = 200) -> dict:
     }
 
 
+def run_live_eval() -> int:
+    """Live AI Semantic Recall — the ai-lift fixtures in live mode.
+
+    Each ai-lift fixture runs twice: once deterministic (the baseline the
+    static rules see) and once live (1 LLM call). A fixture passes when the
+    live run reaches expected_live_verdict with every expected_live_signal.
+    Skips cleanly (exit 0) when no live LLM key is configured — CI has no
+    key, so the metric is verified against the deployed demo instead.
+    Returns 0 on pass/skip, 1 on failure.
+    """
+    lift = [f for f in load_fixtures() if f.get("ai_lift")]
+    if not lift:
+        print("live eval: no ai-lift fixtures found")
+        return 0
+    cfg = resolve_llm_config("live")
+    if not cfg.live_ready:
+        print(
+            "live eval SKIPPED: no live LLM key configured "
+            "(set GEMINI_API_KEY / ANTHROPIC_API_KEY to measure Live AI Semantic Recall)"
+        )
+        return 0
+
+    policy = Policy.load()
+    orch = Orchestrator(policy)
+    passed = 0
+    print("-" * 80)
+    print("Live AI Semantic Recall (deterministic baseline -> live Gemini + PolicyGate):")
+    print(f"{'fixture':<34} {'deterministic':<14} {'live':<10} {'live signals':<38}  {'ok?'}")
+    for fixture in lift:
+        det_pr = fixture_to_pr(fixture)
+        det_pr.mode = "deterministic"
+        det = orch.run(det_pr)
+        live_pr = fixture_to_pr(fixture)
+        live_pr.mode = "live"
+        live = orch.run(live_pr)
+        want_signals = fixture.get("expected_live_signals", [])
+        ok = (
+            live.verdict == fixture.get("expected_live_verdict")
+            and all(s in live.signals for s in want_signals)
+        )
+        passed += 1 if ok else 0
+        live_sigs = ",".join(s for s in live.signals if s.startswith("llm_"))
+        print(
+            f"{fixture['id']:<34} {det.verdict + f' {det.risk_score}':<14} "
+            f"{live.verdict + f' {live.risk_score}':<10} {live_sigs[:38]:<38}  {'PASS' if ok else 'FAIL'}"
+        )
+        if not ok:
+            print(f"    expected live: {fixture.get('expected_live_verdict')} signals={want_signals}")
+            print(f"    live reasons: {live.reasons}")
+    print(f"live ai semantic recall: {passed}/{len(lift)}")
+    return 0 if passed == len(lift) else 1
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Gatekeeper Cloud reproducible eval")
     parser.add_argument("--bench", action="store_true", help="Also run concurrent throughput benchmark")
+    parser.add_argument("--live", action="store_true",
+                        help="Also run Live AI Semantic Recall on ai-lift fixtures (needs a live LLM key)")
     parser.add_argument("--workers", type=int, default=8, help="Concurrent workers for --bench")
     parser.add_argument("--iterations", type=int, default=200, help="Total runs for --bench")
     args = parser.parse_args(argv)
@@ -158,7 +214,10 @@ def main(argv: list[str] | None = None) -> int:
                 f"  - {f['id']}: expected {f['expected_verdict']}, "
                 f"got {r.verdict} (risk {r.risk_score}) signals={r.signals}"
             )
-    return 0 if not failed and unsafe_autofix == 0 else 1
+    exit_code = 0 if not failed and unsafe_autofix == 0 else 1
+    if args.live and run_live_eval() != 0:
+        exit_code = 1
+    return exit_code
 
 
 if __name__ == "__main__":

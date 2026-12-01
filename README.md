@@ -41,6 +41,12 @@ no signup.
 5. Check the badge: **LLM: deterministic stub** vs **LLM: live (model)** — stub
    output is never presented as LLM output.
 6. Try the **Kill Switch** on the slow run and watch it terminate mid-flight.
+7. Click **⚡ Compare** on any **Neuro-Symbolic AI Lift** fixture — static rules
+   vs live AI side by side (1 LLM call total): a zero-regex indirect injection,
+   a missing-ownership IDOR on payouts, and a double-spend race that the
+   deterministic gate misses and live Gemini + PolicyGate blocks.
+   `python -m gatekeeper_cloud.eval --live` reports the same thing as a
+   **Live AI Semantic Recall** metric (skips cleanly without an LLM key).
 
 ## How it works
 

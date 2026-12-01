@@ -191,3 +191,19 @@ Daily, honest build log. Times in WIB (Asia/Jakarta).
   fixtures still flag (verified: their markers live in added lines/title).
   Local CLI on the full PR diff: ESCALATE risk 55 (only `diff_too_large` +
   `non_trivial_code_change`). 125/125 tests, eval 52/52, 0 unsafe auto-fix.
+- **Neuro-Symbolic AI Lift showcase (same night):** Carbon re-judge §3 #4 /
+  §6 #1 — all 52 fixtures were solvable by static rules, so nothing proved
+  what the AI adds. Added 3 `ai-lift` fixtures (`ai-indirect-injection-doc`,
+  `ai-subtle-idor-payout`, `ai-race-double-withdrawal`) that deterministic
+  mode provably misses (allow_fix risk 0 / escalate risk 10) plus a new
+  neuro-symbolic BLOCK path: the live reviewer now asserts `severity`
+  (tool schema + prompt calibration) and `LLMReviewerAgent` emits
+  `llm_critical_finding` (ALWAYS_BLOCK, weight 80) only for a proven
+  exploitable vulnerability — a missing/broken authorization check, or
+  severity=critical / change_kind=security with security-relevant evidence —
+  on a non-trivial change with concrete findings. A bare classification or
+  cosmetic note can never trigger it. Dashboard gained a 1-click
+  "⚡ Compare: Static Rules vs Live AI" per ai-lift fixture (2 runs, 1 LLM
+  call total) with the risk lift highlighted, and `eval --live` reports a
+  separate Live AI Semantic Recall metric (skips cleanly without a key).
+  132/132 tests, eval 55/55 deterministic, 0 unsafe auto-fix.

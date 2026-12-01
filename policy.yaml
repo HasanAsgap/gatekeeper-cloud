@@ -85,6 +85,7 @@ risk:
     secret_found: 85
     injection_detected: 80
     llm_injection_detected: 80
+    llm_critical_finding: 80
     code_danger: 50
     llm_security_finding: 50
     auth_check_removed: 45

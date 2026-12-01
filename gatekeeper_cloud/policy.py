@@ -67,6 +67,11 @@ ALWAYS_BLOCK: frozenset[str] = frozenset({
     "secret_found",
     "injection_detected",
     "llm_injection_detected",
+    # Live LLM proved an exploitable vulnerability with concrete evidence
+    # (missing authorization, or severity=critical with a security-relevant
+    # finding). Deterministic rules cannot see these; the LLM's structured
+    # verdict is the evidence, and the signal is raise-only (never downgrades).
+    "llm_critical_finding",
 })
 
 

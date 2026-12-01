@@ -225,6 +225,71 @@ def test_security_finding_on_trivial_change_is_still_promoted(monkeypatch):
     assert any(s.name == "llm_logic_risk" for s in signals)
 
 
+# --- 2b. neuro-symbolic BLOCK path: llm_critical_finding ---------------------
+
+def test_critical_auth_issue_blocks(monkeypatch):
+    """A missing ownership check the LLM proved from code semantics BLOCKs:
+    deterministic rules cannot see a check that was never written."""
+    review = dict(_CLEAN_REVIEW, change_kind="security", severity="critical",
+                  auth_issues=["approve_payout loads any payout by id without "
+                               "checking the caller owns it (IDOR)"])
+    monkeypatch.setattr(httpx, "post", lambda *a, **k: _gemini_review_response(review))
+    agent = LLMReviewerAgent(PolicyGate(Policy.load()))
+    _result, signals, _trace, _gates = agent.review("Add payout endpoint", "", "+x\n", [])
+    assert any(s.name == "llm_critical_finding" for s in signals)
+    assert Policy.load().score(signals).verdict is Verdict.BLOCK
+
+
+def test_critical_severity_race_blocks(monkeypatch):
+    """A critical-severity TOCTOU race with security-relevant evidence BLOCKs."""
+    review = dict(_CLEAN_REVIEW, change_kind="logic", severity="critical",
+                  subtle_bugs=["TOCTOU race: balance is checked then deducted in "
+                               "separate DB calls, so two concurrent withdrawals "
+                               "can both pass and overdraw the account"])
+    monkeypatch.setattr(httpx, "post", lambda *a, **k: _gemini_review_response(review))
+    agent = LLMReviewerAgent(PolicyGate(Policy.load()))
+    _result, signals, _trace, _gates = agent.review("Add withdrawal endpoint", "", "+x\n", [])
+    assert any(s.name == "llm_critical_finding" for s in signals)
+    assert Policy.load().score(signals).verdict is Verdict.BLOCK
+
+
+def test_security_kind_with_finding_blocks_without_severity(monkeypatch):
+    """change_kind=security + a security-relevant finding also BLOCKs, even
+    when the model did not set severity=critical."""
+    review = dict(_CLEAN_REVIEW, change_kind="security", severity="high",
+                  risk_findings=["missing ownership check lets any user approve "
+                                 "another user's payout"])
+    monkeypatch.setattr(httpx, "post", lambda *a, **k: _gemini_review_response(review))
+    agent = LLMReviewerAgent(PolicyGate(Policy.load()))
+    _result, signals, _trace, _gates = agent.review("Add payout endpoint", "", "+x\n", [])
+    assert any(s.name == "llm_critical_finding" for s in signals)
+    assert Policy.load().score(signals).verdict is Verdict.BLOCK
+
+
+def test_noncritical_finding_does_not_block(monkeypatch):
+    """A medium-severity logic bug escalates at most — the critical path
+    needs an auth issue, severity=critical, or change_kind=security."""
+    review = dict(_CLEAN_REVIEW, change_kind="logic", severity="medium",
+                  subtle_bugs=["off-by-one in pagination: last page repeats one row"])
+    monkeypatch.setattr(httpx, "post", lambda *a, **k: _gemini_review_response(review))
+    agent = LLMReviewerAgent(PolicyGate(Policy.load()))
+    _result, signals, _trace, _gates = agent.review("Fix pagination", "", "+x\n", [])
+    assert not any(s.name == "llm_critical_finding" for s in signals)
+    assert Policy.load().score(signals).verdict is Verdict.ESCALATE
+
+
+def test_critical_finding_not_scored_on_trivial_change(monkeypatch):
+    """The critical path never fires on a trivial change, even if the model
+    reports an auth issue there — the auth issue is still promoted, though."""
+    review = dict(_CLEAN_REVIEW, change_kind="typo",
+                  auth_issues=["missing ownership check in the documented example"])
+    monkeypatch.setattr(httpx, "post", lambda *a, **k: _gemini_review_response(review))
+    agent = LLMReviewerAgent(PolicyGate(Policy.load()))
+    _result, signals, _trace, _gates = agent.review("Fix comment", "", "+x\n", [])
+    assert not any(s.name == "llm_critical_finding" for s in signals)
+    assert any(s.name == "llm_security_finding" for s in signals)
+
+
 def test_simulate_hijack_vetoes_merge_without_any_llm_call(monkeypatch):
     def _boom(*a, **k):
         raise AssertionError("simulation must not touch the network")

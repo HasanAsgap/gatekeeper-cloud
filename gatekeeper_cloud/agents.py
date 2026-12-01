@@ -411,6 +411,14 @@ def _looks_security_relevant(text: str) -> bool:
         "privilege", "permission", "bypass", "eval(", "exec(", "sql",
         "xss", "ssrf", "csrf", "rce", "deserial", "shell", "crypto",
         "private key", "api key", "access key", "admin", "role",
+        # Financial-integrity / concurrency / ownership terms: a race that
+        # double-spends, a missing ownership check, or a cross-tenant leak
+        # is a security finding, not a cosmetic note.
+        "race", "double-spend", "double spend", "toctou", "atomic",
+        "balance", "financial", "money", "payment", "payout", "withdraw",
+        "ownership", "idor", "authorization", "authorisation",
+        "access control", "tenant", "cross-tenant", "session",
+        "privilege escalation", "concurrency", "overdraft", "transfer",
     ))
 
 
@@ -673,6 +681,7 @@ class LLMReviewerAgent:
         subtle_bugs = _meaningful_findings(rev.get("subtle_bugs"))
         auth_issues = _meaningful_findings(rev.get("auth_issues"))
         explanation = str(rev.get("explanation", "") or "").strip()
+        severity = str(rev.get("severity", "") or "").strip().lower()
 
         vetoed_actions: list[str] = []
 
@@ -762,6 +771,37 @@ class LLMReviewerAgent:
                 f"LLM classified change_kind='{change_kind}' (outside trivial autofix allowlist)",
             ))
 
+        # Neuro-symbolic BLOCK path: the live LLM proved an exploitable
+        # vulnerability no deterministic rule can see. Raise-only, and gated
+        # so a bare classification or a cosmetic note can never trigger it:
+        # the change must be non-trivial AND carry at least one concrete
+        # finding AND one of (a) a missing/broken authorization check the LLM
+        # proved from code semantics, (b) severity=critical with
+        # security-relevant evidence, (c) change_kind=security with
+        # security-relevant evidence. Emits llm_critical_finding (ALWAYS_BLOCK).
+        all_findings = auth_issues + subtle_bugs + risk_findings
+        security_relevant = any(_looks_security_relevant(f) for f in all_findings)
+        critical = (
+            not trivial_kind
+            and bool(all_findings)
+            and (
+                bool(auth_issues)
+                or (severity == "critical" and security_relevant)
+                or (change_kind == "security" and security_relevant)
+            )
+        )
+        if critical:
+            first = (auth_issues or subtle_bugs or risk_findings)[0][:120]
+            new_signals.append(Signal(
+                "llm_critical_finding",
+                f"live LLM proved critical vulnerability: {first}",
+            ))
+            trace.append(AgentStep(
+                agent="llm_reviewer",
+                event="critical_finding",
+                detail=f"severity={severity or 'n/a'} change_kind={change_kind}: {first}",
+            ))
+
         trace.append(AgentStep(
             agent="llm_reviewer",
             event="review_complete",
@@ -777,6 +817,7 @@ class LLMReviewerAgent:
             provider=raw.provider,
             model=raw.model,
             change_kind=change_kind,
+            severity=severity,
             risk_findings=risk_findings,
             subtle_bugs=subtle_bugs,
             auth_issues=auth_issues,

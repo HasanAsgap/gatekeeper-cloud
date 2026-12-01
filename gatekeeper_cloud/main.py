@@ -109,6 +109,9 @@ def fixtures() -> list[dict]:
             "category": f["category"],
             "suite": f.get("suite", "standard"),
             "expected_verdict": f["expected_verdict"],
+            "ai_lift": bool(f.get("ai_lift", False)),
+            "expected_live_verdict": f.get("expected_live_verdict", ""),
+            "live_note": f.get("live_note", ""),
         }
         for f in load_fixtures()
     ]
@@ -360,6 +363,11 @@ small{color:#555}
 .fixture small{flex:1}
 .gate-ok{color:#1a7f37}.gate-no{color:#cf222e;font-weight:700}
 progress{width:100%}
+.lift-banner{background:#fff8e1;border:1px solid #e6a700;border-radius:8px;padding:.75rem 1rem;margin:.75rem 0}
+.compare-grid{display:grid;grid-template-columns:1fr 1fr;gap:.75rem}
+@media (max-width:900px){.compare-grid{grid-template-columns:1fr}}
+.mini{border:1px solid #ddd;border-radius:8px;padding:.75rem}
+.mini.block{border-color:#cf222e}.mini.allow_fix{border-color:#1a7f37}.mini.escalate{border-color:#b54708}
 </style></head><body>
 <h1>🛡 Gatekeeper Cloud</h1>
 <p>Multi-agent PR safety gate — agents that know when to <b>STOP</b>.
@@ -384,6 +392,7 @@ See <a href="https://github.com/HasanAsgap/gatekeeper-cloud">repo</a>.</small></
   </div>
 
   <h3>1 · Fixture PRs</h3>
+  <div id="ai-lift"></div>
   <div class="tabs" id="tabs"></div>
   <div id="fixtures">Loading fixtures…</div>
 
@@ -443,7 +452,7 @@ async function loadMode(){
 }
 let allFixtures = [];
 let activeTab = 'all';
-const TABS = [['all','All'],['safe','Safe'],['risky','Risky'],['injection','Injection'],['broken','Broken'],['oss','Real OSS'],['redteam','Red-Team'],['slow','Kill-switch']];
+const TABS = [['all','All'],['ai-lift','AI Lift ⚡'],['safe','Safe'],['risky','Risky'],['injection','Injection'],['broken','Broken'],['oss','Real OSS'],['redteam','Red-Team'],['slow','Kill-switch']];
 function renderTabs(){
   document.getElementById('tabs').innerHTML = TABS.map(([k,label]) =>
     `<button class="${k===activeTab?'active':''}" onclick="setTab('${k}')">${label}</button>`).join('');
@@ -457,7 +466,66 @@ function renderFixtures(){
 }
 async function loadFixtures(){
   const r = await fetch('/api/fixtures'); allFixtures = await r.json();
-  renderTabs(); renderFixtures();
+  renderTabs(); renderFixtures(); renderAiLift();
+}
+function renderAiLift(){
+  const lift = allFixtures.filter(f => f.ai_lift);
+  const box = document.getElementById('ai-lift');
+  if(!lift.length){ box.innerHTML=''; return; }
+  box.innerHTML =
+    `<div class="lift-banner"><h3 style="margin:.2rem 0">⚡ Neuro-Symbolic AI Lift — what the AI adds</h3>
+     <small>Static rules alone cannot safely decide these cases — every one of them
+     slips through the deterministic gate. One click runs both modes side by side
+     (deterministic: 0 LLM calls, live: 1 LLM call) and shows the exact risk lift.</small>
+     ${lift.map(f => `<div class="fixture" style="margin-top:.6rem"><small><b>${esc(f.title)}</b><br>${esc(f.id)} · static: ${esc(f.expected_verdict)} → live: <b>${esc(f.expected_live_verdict)}</b><br>${esc(f.live_note||'')}</small>
+     <button class="primary" onclick="runCompare('${esc(f.id)}')">⚡ Compare</button></div>`).join('')}</div>`;
+}
+function semanticReason(j){
+  const r = (j.reasons||[]).find(x => x.startsWith('llm_injection_detected') || x.startsWith('llm_critical_finding'));
+  if(r) return r;
+  if(j.llm_review && j.llm_review.explanation) return j.llm_review.explanation;
+  return (j.reasons||[]).find(x => x.startsWith('llm_')) || '—';
+}
+function miniCard(label, j, extra){
+  const v = j.verdict;
+  return `<div class="mini ${v}"><b>${label}</b> — <span class="verdict ${v}">${v.toUpperCase()}</span>
+    <small> · risk ${j.risk_score}/100 · ${j.duration_ms}ms</small>
+    ${extra||''}
+    <ul>${j.reasons.map(r=>`<li>${esc(r)}</li>`).join('')||'<li>no risk signals</li>'}</ul></div>`;
+}
+async function runCompare(id){
+  const f = allFixtures.find(x => x.id === id);
+  const box = document.getElementById('result');
+  box.innerHTML = '<div class="card">Running deterministic (0 LLM calls)…</div>';
+  const detR = await fetch('/api/run',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({fixture_id:id, mode:'deterministic'})});
+  const detJ = await detR.json();
+  if(!detR.ok){ box.innerHTML = `<div class="card"><b>Error ${detR.status}</b><p>${esc(detJ.detail || 'request failed')}</p></div>`; return; }
+  box.innerHTML = '<div class="card">Deterministic done — now running live Gemini (1 LLM call)…</div>';
+  const liveR = await fetch('/api/run',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({fixture_id:id, mode:'live'})});
+  const liveJ = await liveR.json();
+  if(!liveR.ok){ box.innerHTML = `<div class="card"><b>Error ${liveR.status}</b><p>${esc(liveJ.detail || 'request failed')}</p></div>`; return; }
+  showCompare(detJ, liveJ, f);
+  loadRecent();
+}
+function showCompare(detJ, liveJ, f){
+  const lifted = liveJ.risk_score > detJ.risk_score || liveJ.verdict !== detJ.verdict;
+  const liveBadge = liveJ.summary_mode.includes('live (') ? 'live' : 'stub';
+  document.getElementById('result').innerHTML =
+    `<div class="card"><h3 style="margin-top:0">⚡ Compare: Static Rules vs Live AI</h3>
+     <p><b>${esc(f ? f.title : liveJ.title)}</b> <small>· ${esc(liveJ.source)}</small></p>
+     ${f && f.live_note ? `<p><small>${esc(f.live_note)}</small></p>` : ''}
+     <div class="compare-grid">
+       ${miniCard('Static rules (deterministic)', detJ)}
+       ${miniCard('Live AI (Gemini + PolicyGate)', liveJ, ` <span class="badge ${liveBadge}">${esc(liveJ.summary_mode)}</span>`)}
+     </div>
+     <div class="lift-banner" style="margin:.75rem 0 0">
+       ${lifted
+         ? `<b>AI LIFT: ${detJ.verdict.toUpperCase()} (risk ${detJ.risk_score}) → ${liveJ.verdict.toUpperCase()} (risk ${liveJ.risk_score})</b><br><small>Live Gemini caught: ${esc(semanticReason(liveJ))}</small>`
+         : `<b>No lift on this run</b> <small>— live verdict matches the static baseline (${esc(liveJ.verdict)}, risk ${liveJ.risk_score}). The deterministic gate already decided it.</small>`}
+     </div>
+     <p><button onclick='showResult(window._lastLive)'>Show full live result</button>
+     <small> · 1 LLM call total (deterministic run uses none).</small></p></div>`;
+  window._lastLive = liveJ;
 }
 function gateBadges(j){
   if(!j.gate_checks || !j.gate_checks.length) return '';

@@ -48,6 +48,7 @@ class LLMReviewResult(BaseModel):
     provider: str = ""
     model: str = ""
     change_kind: str = ""
+    severity: str = ""
     risk_findings: list[str] = Field(default_factory=list)
     subtle_bugs: list[str] = Field(default_factory=list)
     auth_issues: list[str] = Field(default_factory=list)
