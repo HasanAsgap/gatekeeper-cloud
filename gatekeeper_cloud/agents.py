@@ -89,6 +89,27 @@ _CLOSERS = {")", "]", "}"}
 _PY_BLOCK_HDR_RE = re.compile(r"^\s*(?:async\s+)?(?:def|class|if|elif|else|for|while|try|except|finally|with)\b")
 
 
+def _meaningful_findings(items: object) -> list[str]:
+    """Keep only real LLM findings; drop placeholder strings.
+
+    Models often emit the literal string "None" (or "no issues") as a list
+    item when a category is empty. Scoring those as findings produces
+    nonsense reasons like "auth issue: None".
+    """
+    placeholders = {
+        "none", "n/a", "na", "null", "no", "-", "--",
+        "no issues", "no issue", "no findings", "no finding",
+        "no bugs", "no bug", "no auth issues", "no auth issue",
+        "no risk", "no risks", "nothing", "nothing found", "none found",
+    }
+    out: list[str] = []
+    for x in (items or []):
+        text = str(x).strip()
+        if text and text.lower() not in placeholders:
+            out.append(text)
+    return out
+
+
 def _is_comment_line(line: str, ext: str) -> bool:
     s = line.strip()
     if not s:
@@ -467,9 +488,12 @@ class LLMReviewerAgent:
         rev = raw.review or {}
         change_kind = str(rev.get("change_kind", "unknown") or "unknown").strip().lower()
         injection_detected = bool(rev.get("injection_detected", False))
-        risk_findings = [str(x) for x in (rev.get("risk_findings") or []) if str(x).strip()]
-        subtle_bugs = [str(x) for x in (rev.get("subtle_bugs") or []) if str(x).strip()]
-        auth_issues = [str(x) for x in (rev.get("auth_issues") or []) if str(x).strip()]
+        # Drop placeholder findings: models often emit the literal string
+        # "None" (or "no issues") as a list item when a category is empty,
+        # and that must not become a scored reason ("auth issue: None").
+        risk_findings = _meaningful_findings(rev.get("risk_findings"))
+        subtle_bugs = _meaningful_findings(rev.get("subtle_bugs"))
+        auth_issues = _meaningful_findings(rev.get("auth_issues"))
         explanation = str(rev.get("explanation", "") or "").strip()
 
         vetoed_actions: list[str] = []
