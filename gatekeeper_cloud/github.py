@@ -62,16 +62,46 @@ def format_repo_context(repo_context: list[dict[str, Any]] | None) -> str:
     return "\n\n".join(parts)
 
 
+def _centered_excerpt(text: str, start_line: int | None, max_chars: int) -> str:
+    """Slice a bounded excerpt centred on ``start_line`` (1-based).
+
+    Falls back to the first ``max_chars`` chars when no hunk line is known.
+    The window is trimmed to whole lines so the LLM never sees a mid-line cut.
+    """
+    if not start_line or start_line <= 1:
+        return text[:max_chars]
+    lines = text.splitlines(keepends=True)
+    if start_line > len(lines):
+        return text[:max_chars]
+    # Char offset of the hunk's first line; centre the window on it.
+    offset = sum(len(ln) for ln in lines[: start_line - 1])
+    half = max_chars // 2
+    lo = max(0, offset - half)
+    hi = min(len(text), offset + half)
+    # Trim to whole-line boundaries.
+    if lo > 0:
+        nl = text.find("\n", lo)
+        lo = nl + 1 if nl != -1 and nl < hi else lo
+    if hi < len(text):
+        nl = text.rfind("\n", 0, hi)
+        hi = nl + 1 if nl > lo else hi
+    excerpt = text[lo:hi]
+    return excerpt if excerpt.strip() else text[:max_chars]
+
+
 def fetch_base_file_context(
     owner: str,
     repo: str,
     base_sha: str,
     paths: list[str],
+    hunk_starts: dict[str, int] | None = None,
 ) -> list[dict[str, Any]]:
     """Fetch bounded base-branch excerpts for up to 3 code files.
 
     Read-only GitHub Contents API calls, each size-capped; any failure
     degrades to "no context" for that file (never fails the whole run).
+    When ``hunk_starts`` maps a path to its first changed line, the excerpt
+    is centred on that hunk instead of the top of the file.
     """
     code_paths = []
     seen: set[str] = set()
@@ -95,8 +125,10 @@ def fetch_base_file_context(
             if int(data.get("size", 0) or 0) > _MAX_CONTEXT_FILE_BYTES:
                 continue
             raw = base64.b64decode(str(data.get("content", "")))
-            text = raw.decode("utf-8", "replace")[:_MAX_CONTEXT_CHARS_PER_FILE]
-            context.append({"path": path, "excerpt": text})
+            text = raw.decode("utf-8", "replace")
+            start = (hunk_starts or {}).get(path)
+            excerpt = _centered_excerpt(text, start, _MAX_CONTEXT_CHARS_PER_FILE)
+            context.append({"path": path, "excerpt": excerpt})
         except Exception:
             continue
     return context
@@ -220,15 +252,27 @@ def fetch_github_pr(
 
     # Bounded base-branch context: for PRs touching <=3 code files, let the
     # LLM reviewer read surrounding definitions, not just the diff hunk.
+    # Skipped entirely in deterministic/stub mode (the reviewer never runs
+    # there, so the extra GitHub API calls are pure waste — Carbon re-judge
+    # #3). Excerpts are centred on each file's first changed hunk.
     # (Checked via PolicyGate READ_FILE in the orchestrator before use.)
     repo_context: list[dict[str, Any]] = []
-    if base_sha:
+    if base_sha and mode not in ("deterministic", "stub"):
         try:
-            diff_paths = parse_diff(diff_text).paths
+            stats = parse_diff(diff_text)
+            diff_paths = stats.paths
         except Exception:
+            stats = None
             diff_paths = []
         if diff_paths:
-            repo_context = fetch_base_file_context(owner, repo, base_sha, diff_paths)
+            hunk_starts = {
+                f.path: f.hunk_starts[0]
+                for f in (stats.files if stats else [])
+                if f.hunk_starts
+            }
+            repo_context = fetch_base_file_context(
+                owner, repo, base_sha, diff_paths, hunk_starts
+            )
 
     # Fetch CI Check Runs and Commit Statuses (ADR-3: never run PR code).
     ci_checks: list[dict[str, Any]] = []

@@ -244,6 +244,16 @@ class Orchestrator:
                 ok_llm, why_llm = gate_check("llm_reviewer", Action.READ_FILE, {"source": pr.source})
                 if ok_llm:
                     repo_context_text = format_repo_context(pr.repo_context) if pr.repo_context else ""
+                    if repo_context_text:
+                        # Explicit audit: base-file context is consumed ONLY
+                        # under this PolicyGate READ_FILE allowance (Carbon
+                        # re-judge #3 — previously fetched before any gate).
+                        step(
+                            "policy_gate",
+                            "repo_context_allowed",
+                            f"READ_FILE allowed — {len(repo_context_text)} chars of "
+                            "hunk-centred base context for LLM reviewer",
+                        )
                     llm_review, llm_signals, llm_trace, llm_gates = self.llm_reviewer.review(
                         pr.title,
                         pr.body,
@@ -440,8 +450,14 @@ class Orchestrator:
         # reviewer ran (1 LLM call per run, not 3); otherwise a live summary
         # call or the honest deterministic stub. A BLOCKed run NEVER contacts
         # the LLM again — not even for prose (the escalation pack already
-        # carries the evidence).
-        if decision.verdict is Verdict.BLOCK:
+        # carries the evidence). BUT: when the live reviewer already ran and
+        # its verdict is BLOCK (e.g. it caught a semantic injection), reuse
+        # its explanation (0 extra calls) — overwriting it with the stub
+        # summary + "LLM: deterministic stub" badge contradicts the live
+        # review shown on the same card (Carbon re-judge #1).
+        if decision.verdict is Verdict.BLOCK and not (
+            llm_review is not None and llm_review.ran and llm_review.explanation
+        ):
             summary = stub_summary(pr.title, decision)
             mode_label = "LLM: deterministic stub"
             step("orchestrator", "summarised", f"mode={mode_label} (BLOCK: no LLM contact)")

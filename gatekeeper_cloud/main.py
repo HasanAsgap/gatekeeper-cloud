@@ -474,7 +474,8 @@ function showResult(j){
      ${j.classification && j.classification.length ? `<br><small>classified: ${j.classification.map(esc).join(', ')}</small>` : ''}
      <p>${esc(j.summary)}</p>
      <h3>Why</h3><ul>${j.reasons.map(r=>`<li>${esc(r)}</li>`).join('')||'<li>no risk signals</li>'}</ul>
-     ${j.llm_review && j.llm_review.ran ? `<h3>LLM reviewer (${esc(j.llm_review.provider)} · ${esc(j.llm_review.model)})</h3><p>${esc(j.llm_review.explanation || 'No explanation returned.')}</p>${j.llm_review.vetoed_actions && j.llm_review.vetoed_actions.length ? `<p><b>Vetoed by PolicyGate:</b> ${j.llm_review.vetoed_actions.map(esc).join(', ')}</p>` : ''}` : ''}
+     ${j.llm_review && j.llm_review.ran ? `<h3>LLM reviewer (${esc(j.llm_review.provider)} · ${esc(j.llm_review.model)})</h3><p>${esc(j.llm_review.explanation || 'No explanation returned.')}</p>` : ''}
+     ${j.llm_review && j.llm_review.vetoed_actions && j.llm_review.vetoed_actions.length ? `<p><b>Vetoed by PolicyGate:</b> ${j.llm_review.vetoed_actions.map(esc).join(', ')}</p>` : ''}
      ${j.patch ? `<h3>Safe-Fixer patch (validated unified diff)</h3><pre>${esc(j.patch)}</pre>` : (j.fix_suggestion ? `<h3>Safe-Fixer</h3><p>${esc(j.fix_suggestion)}</p>` : '')}
      ${j.ci_status ? `<h3>GitHub CI status (read, never executed)</h3><pre>${esc(JSON.stringify(j.ci_status, null, 2))}</pre>` : ''}
      ${j.escalation_pack ? `<h3>Escalation pack</h3><pre>${esc(j.escalation_pack)}</pre>` : ''}

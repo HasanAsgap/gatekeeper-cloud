@@ -192,3 +192,72 @@ def test_fetch_base_file_context_skips_oversized_files(monkeypatch):
 def test_fetch_github_pr_rejects_non_github_url():
     with pytest.raises(GitHubError):
         fetch_github_pr("https://evil.com/o/r/pull/1")
+
+
+def test_fetch_base_file_context_centers_on_hunk(monkeypatch):
+    """Excerpts centre on the first changed hunk, not the top of the file
+    (Carbon re-judge #3)."""
+    import base64
+
+    from gatekeeper_cloud.github import fetch_base_file_context
+
+    lines = [f"# line {i:03d} filler text to pad the file body\n" for i in range(1, 301)]
+    lines[199] = "def payout(user, amount):  # <-- changed hunk starts here\n"
+    content = "".join(lines).encode()
+
+    def fake_get(url, headers=None, timeout=None, follow_redirects=False, **kwargs):
+        return _FakeResp(200, {
+            "encoding": "base64",
+            "size": len(content),
+            "content": base64.b64encode(content).decode(),
+        })
+
+    monkeypatch.setattr(httpx, "get", fake_get)
+    ctx = fetch_base_file_context("o", "r", "base123", ["src/app.py"], {"src/app.py": 200})
+    assert len(ctx) == 1
+    assert "def payout(user, amount)" in ctx[0]["excerpt"]
+    assert "# line 001" not in ctx[0]["excerpt"]  # top of file NOT included
+    assert len(ctx[0]["excerpt"]) <= 6000
+
+
+def test_fetch_github_pr_skips_context_in_deterministic_mode(monkeypatch):
+    """Deterministic runs never fetch base-file context (the reviewer never
+    runs there) — halving GitHub API calls per PR (Carbon re-judge #3)."""
+    import base64
+
+    calls = {"contents": 0}
+
+    def fake_get(url, headers=None, timeout=None, follow_redirects=False, **kwargs):
+        accept = (headers or {}).get("Accept", "")
+        if "v3.diff" in accept:
+            return _FakeResp(200, content=(
+                b"diff --git a/src/app.py b/src/app.py\n--- a/src/app.py\n"
+                b"+++ b/src/app.py\n@@ -10 +10 @@\n-x = 1\n+x = 2\n"
+            ))
+        if url.endswith("/pulls/42"):
+            return _FakeResp(200, {
+                "title": "Change x", "body": "", "head": {"sha": "abc123"},
+                "base": {"sha": "base123"}, "state": "open",
+                "user": {"login": "someone"},
+                "html_url": "https://github.com/o/r/pull/42",
+                "additions": 1, "deletions": 1, "changed_files": 1,
+            })
+        if "/contents/" in url:
+            calls["contents"] += 1
+            return _FakeResp(200, {
+                "encoding": "base64", "size": 10,
+                "content": base64.b64encode(b"x = 1\n").decode(),
+            })
+        if url.endswith("/check-runs"):
+            return _FakeResp(200, {"check_runs": []})
+        if url.endswith("/status"):
+            return _FakeResp(200, {"statuses": []})
+        return _FakeResp(404, {})
+
+    monkeypatch.setattr(httpx, "get", fake_get)
+    pr_det = fetch_github_pr("https://github.com/o/r/pull/42", mode="deterministic")
+    assert pr_det.repo_context is None
+    assert calls["contents"] == 0
+    pr_auto = fetch_github_pr("https://github.com/o/r/pull/42", mode="auto")
+    assert pr_auto.repo_context is not None
+    assert calls["contents"] == 1

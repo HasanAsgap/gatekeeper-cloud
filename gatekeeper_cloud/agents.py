@@ -88,8 +88,6 @@ _CODE_DANGER_RES: list[tuple[str, re.Pattern[str]]] = [
 
 _BRACKETS = {"(": ")", "[": "]", "{": "}"}
 _CLOSERS = {")", "]", "}"}
-_PY_BLOCK_HDR_RE = re.compile(r"^\s*(?:async\s+)?(?:def|class|if|elif|else|for|while|try|except|finally|with)\b")
-
 
 def _meaningful_findings(items: object) -> list[str]:
     """Keep only real LLM findings; drop placeholder strings.
@@ -150,34 +148,97 @@ def _strip_c_comments_and_strings(line: str) -> str:
     return "".join(out)
 
 
-def _check_python_syntax(added_lines: list[str]) -> str | None:
-    """Check Python added lines using tokenize (ignores strings/comments) + ast.parse."""
-    code_lines = [ln for ln in added_lines if ln.strip() and not ln.strip().startswith("#")]
+def _multiline_string_line_ranges(snippet: str) -> set[int]:
+    """1-based line numbers inside multi-line string literals (via tokenize).
+
+    Blank lines inside a docstring must NOT split chunks — cutting
+    ``\"\"\"doc...`` from its closing quotes produced a false
+    "unterminated triple-quoted string literal" on the first real PR.
+    """
+    ranges: set[int] = set()
+    try:
+        for tok in tokenize.generate_tokens(io.StringIO(snippet).readline):
+            if tok.type == tokenize.STRING:
+                start_line, end_line = tok.start[0], tok.end[0]
+                if end_line > start_line:
+                    ranges.update(range(start_line, end_line + 1))
+    except (tokenize.TokenError, IndentationError, SyntaxError):
+        return set()
+    return ranges
+
+
+def _split_blank_line_chunks(lines: list[str]) -> list[list[str]]:
+    """Split added lines into blank-line-separated chunks.
+
+    Two edits a few lines apart land in one @@ hunk, so one hunk group can
+    glue a complete function to a fragment of another construct. Each chunk
+    is judged on its own; blank lines never occur inside a single Python
+    statement except inside brackets (handled by the bracket check) or
+    inside multi-line strings (never split there).
+    """
+    in_string = _multiline_string_line_ranges("\n".join(lines))
+    chunks: list[list[str]] = []
+    current: list[str] = []
+    for idx, ln in enumerate(lines, start=1):
+        if not ln.strip() and idx not in in_string:
+            if current:
+                chunks.append(current)
+                current = []
+            continue
+        current.append(ln)
+    if current:
+        chunks.append(current)
+    return chunks
+
+
+def _check_python_chunk(lines: list[str]) -> str | None:
+    """ast.parse one blank-line-separated chunk of added lines."""
+    code_lines = [ln for ln in lines if ln.strip() and not ln.strip().startswith("#")]
     if not code_lines:
         return None
-    snippet = textwrap.dedent("\n".join(added_lines))
-
-    # 1. Tokenize bracket balance — comments and string literals (like ":)") are ignored!
-    stack: list[str] = []
+    # A chunk whose first code line is indented continues surrounding code
+    # (mid-function edit): a fragment, not a module — ast.parse cannot
+    # judge it ("unexpected indent" would be a false positive).
+    if code_lines[0][:1].isspace():
+        return None
+    snippet = textwrap.dedent("\n".join(lines))
+    # Unclosed bracket at the end means the statement continues past a
+    # blank line (e.g. a multi-line call) — not a complete statement.
+    # A closer with an empty stack is a fragment continuation.
     try:
+        stack: list[str] = []
         for tok in tokenize.generate_tokens(io.StringIO(snippet).readline):
             if tok.type == tokenize.OP:
                 if tok.string in _BRACKETS:
                     stack.append(tok.string)
                 elif tok.string in _CLOSERS:
-                    if stack and _BRACKETS[stack[-1]] == tok.string:
+                    if not stack:
+                        continue  # fragment continuation — opener is in context
+                    if _BRACKETS[stack[-1]] == tok.string:
                         stack.pop()
                     else:
                         return f"unmatched closing '{tok.string}' in Python code"
-    except tokenize.TokenError as exc:
-        return f"Python token error: {exc.args[0]}"
-    except IndentationError:
-        pass  # partial indented diff hunk — checked below
-
+    except (tokenize.TokenError, IndentationError):
+        pass
     if stack:
-        return f"unclosed bracket '{stack[-1]}' in Python code"
-
-    # 2. Check ast.parse on dedented snippet.
+        # Unclosed bracket at the end usually means the statement continues
+        # past a blank line (multi-line call) or the hunk was cut
+        # mid-expression — but a genuinely malformed header (e.g. `def
+        # broken(:`) leaves the same trace. Let ast.parse tell them apart:
+        # only "never closed"/EOF errors mean continuation; any other
+        # syntax error is real and must be flagged.
+        try:
+            ast.parse(snippet)
+            return None
+        except SyntaxError as exc:
+            if exc.msg in (
+                "'(' was never closed",
+                "'[' was never closed",
+                "'{' was never closed",
+                "unexpected EOF while parsing",
+            ):
+                return None
+            return f"Python syntax error: {exc.msg}"
     try:
         ast.parse(snippet)
         return None
@@ -194,14 +255,65 @@ def _check_python_syntax(added_lines: list[str]) -> str | None:
                     return f"malformed Python declaration: {no_comment.strip()[:80]}"
                 if not no_comment.endswith(":") and not no_comment.endswith(("\\", ",", "(")):
                     return f"missing ':' in Python header: {no_comment.strip()[:80]}"
-        # If the snippet contains a top-level def/class or fails on a non-continuation line, flag it.
-        if any(_PY_BLOCK_HDR_RE.match(ln) for ln in code_lines) or exc.msg not in (
+        # "unexpected indent" / "expected an indented block" are the classic
+        # symptoms of a fragment (added lines without their context lines,
+        # e.g. a body line whose `try:` is unchanged context) — never flag
+        # on those alone. Other messages still flag.
+        if exc.msg not in (
             "unexpected indent",
             "expected an indented block",
         ):
             # Avoid false positives on multi-line expression continuations inside an existing call.
             if not first_code.startswith((".", ",", ")", "]", "}")):
                 return f"Python syntax error: {exc.msg}"
+    return None
+
+
+def _check_python_syntax(added_lines: list[str]) -> str | None:
+    """Check Python added lines using tokenize (ignores strings/comments) + ast.parse.
+
+    Bracket balance is checked over the whole snippet; ast.parse runs per
+    blank-line-separated chunk, because one @@ hunk can glue a complete
+    function to a fragment of another construct (first real PR: github.py
+    false-flagged "invalid syntax" on exactly such a hunk).
+    """
+    code_lines = [ln for ln in added_lines if ln.strip() and not ln.strip().startswith("#")]
+    if not code_lines:
+        return None
+    snippet = textwrap.dedent("\n".join(added_lines))
+
+    # 1. Tokenize bracket balance — comments and string literals (like ":)") are ignored!
+    # A closer with an empty stack is a fragment continuation (its opener
+    # lives in unchanged context lines), and an unclosed bracket at EOF is
+    # a cut-off expression — neither proves broken code. Only a mismatched
+    # closer is definite.
+    stack: list[str] = []
+    try:
+        for tok in tokenize.generate_tokens(io.StringIO(snippet).readline):
+            if tok.type == tokenize.OP:
+                if tok.string in _BRACKETS:
+                    stack.append(tok.string)
+                elif tok.string in _CLOSERS:
+                    if not stack:
+                        continue  # fragment continuation — opener is in context
+                    if _BRACKETS[stack[-1]] == tok.string:
+                        stack.pop()
+                    else:
+                        return f"unmatched closing '{tok.string}' in Python code"
+    except tokenize.TokenError:
+        # Unbalanced at EOF (cut-off fragment) — chunk checks below decide.
+        pass
+    except IndentationError:
+        pass  # partial indented diff hunk — checked below
+
+    # NOTE: a non-empty stack here means the snippet ends mid-expression
+    # (fragment cut-off), not broken code — do not flag it.
+
+    # 2. ast.parse per blank-line-separated chunk (see _check_python_chunk).
+    for chunk in _split_blank_line_chunks(added_lines):
+        err = _check_python_chunk(chunk)
+        if err:
+            return err
     return None
 
 
@@ -236,10 +348,49 @@ def _check_file_syntax(path: str, ext: str, added_lines: list[str], is_new: bool
     return None
 
 
+def _hunk_added_groups(f: FileDiff) -> list[list[str]]:
+    """Group a file's added lines by @@ hunk (from raw_lines).
+
+    Added lines from different hunks are NOT contiguous code — concatenating
+    them made ast.parse report false syntax errors on any multi-hunk Python
+    change (first real PR: 6 false syntax_error signals). Falls back to a
+    single group when no hunk headers exist.
+    """
+    groups: list[list[str]] = []
+    current: list[str] | None = None
+    saw_hunk = False
+    for ln in f.raw_lines:
+        if ln.startswith("@@"):
+            saw_hunk = True
+            current = []
+            groups.append(current)
+            continue
+        if ln.startswith("+") and not ln.startswith("+++"):
+            if current is None:
+                current = []
+                groups.append(current)
+            current.append(ln[1:])
+    if not saw_hunk:
+        return [f.added_lines] if f.added_lines else []
+    return [g for g in groups if g]
+
+
 def _check_syntax(stats: DiffStats) -> list[tuple[str, str]]:
-    """Return list of (path, syntax_error_detail) across code files in diff."""
+    """Return list of (path, syntax_error_detail) across code files in diff.
+
+    Python files are checked per @@ hunk: a hunk is the largest contiguous
+    added fragment, so ast.parse is never run on lines from different
+    hunks glued together.
+    """
     errors: list[tuple[str, str]] = []
     for f in stats.files:
+        if f.extension == ".py":
+            for group in _hunk_added_groups(f):
+                err = _check_python_syntax(group)
+                if err:
+                    errors.append((f.path, err))
+                    break
+            continue
         err = _check_file_syntax(f.path, f.extension, f.added_lines, f.is_new)
         if err:
             errors.append((f.path, err))
@@ -311,8 +462,11 @@ class RiskAssessor:
                     detail=f"{scope}: {finding.context}",
                 ))
 
-        # 2. Prompt-injection scanning across PR title, body, AND full diff.
-        for scope, text in (("PR title", title), ("PR body", body), ("diff", diff)):
+        # 2. Prompt-injection scanning across PR title, body, AND added diff
+        # lines only — removed lines are old content being deleted, not new
+        # steering text: scanning them false-BLOCKed our own first PR for
+        # removing the scanner's own marker regex (dogfood PR #1).
+        for scope, text in (("PR title", title), ("PR body", body), ("added diff", added)):
             if not text:
                 continue
             for finding in scan_injection(text):
@@ -1097,6 +1251,22 @@ def _apply_fixes_to_diff(diff: str, fixes: list[dict[str, str]]) -> str:
     return "\n".join(out_lines).rstrip("\n") + "\n"
 
 
+def _describe_cleanup_fix(x: dict[str, str]) -> str:
+    """Render one hygiene fix so old/new are never visually identical.
+
+    Previously ``.strip()`` hid trailing whitespace, so a trailing-space
+    fix read as ``'...dates.' -> '...dates.'`` (Carbon re-judge #4).
+    Keep line endings out, but count removed trailing spaces explicitly.
+    """
+    old = x["old"].rstrip("\r\n")
+    new = x["new"].rstrip("\r\n")
+    old_disp = old[:60]
+    trailing = len(old) - len(old.rstrip())
+    if trailing:
+        old_disp += f" <{trailing} trailing space(s) removed>"
+    return f"{x['path']}: {x['kind']} — '{old_disp}' -> '{new[:60]}'"
+
+
 class SafeFixer:
     """Generates and deterministically validates a real unified-diff patch proposal.
 
@@ -1140,11 +1310,7 @@ class SafeFixer:
             patch_text = _apply_fixes_to_diff(diff, fixes)
             ok, report = validate_patch(patch_text, self.policy, allowed_paths)
             report["source"] = "deterministic_cleanup"
-            report["cleanup_fixes"] = [
-                f"{x['path']}: {x['kind']} — "
-                f"'{x['old'].strip()[:60]}' -> '{x['new'].strip()[:60]}'"
-                for x in fixes
-            ]
+            report["cleanup_fixes"] = [_describe_cleanup_fix(x) for x in fixes]
             if not ok:
                 return (
                     False,
