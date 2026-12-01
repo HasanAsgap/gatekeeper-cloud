@@ -30,11 +30,11 @@ regex was copied, imported, or vendored from Agentware.
 | | Gatekeeper (Agentware) | Gatekeeper Cloud (this repo) |
 |---|---|---|
 | Form | Local single-agent CLI | Deployed multi-agent service |
-| Agents | 1 | 4 specialists + orchestrator |
+| Agents | 1 | 5 specialists + orchestrator (Risk Assessor, LLM Reviewer, Test Runner, Safe-Fixer, Escalation Writer) |
 | Policy | Prompt-level guidance | Policy engine in code (`policy.yaml` + gate) |
 | Interface | Terminal | HTTP API + web dashboard |
 | Tests | Runs project tests locally | Sandboxed fixture-only tests; reads CI status for real repos |
-| GitHub | None | Demo mode + GitHub App/Check Run (planned) |
+| GitHub | None | Live: SSRF-safe `pr_url` analyzer + CI Check Runs + HMAC webhook + reusable GitHub Action (dogfooded in CI) |
 | Audit | Log lines | JSONL audit trail per run + kill switch |
 | Eval | Ad-hoc | Reproducible fixture eval with published metrics |
 

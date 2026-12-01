@@ -52,6 +52,27 @@ class SecretFinding:
     context: str  # redacted: kind + line number, never the secret value
 
 
+def redact_secrets(text: str) -> str:
+    """Redact every secret-shaped value before text leaves the process.
+
+    Used before ANY outbound LLM call (title/body/diff): a BLOCKed PR's raw
+    diff must never reach an external API. Returns the text with each
+    matched secret replaced by ``[REDACTED:<kind>]``; non-secret text is
+    returned byte-for-byte unchanged.
+    """
+    if not text:
+        return text
+    out = text
+    for kind, pattern in _PATTERNS:
+        out = pattern.sub(f"[REDACTED:{kind}]", out)
+    # High-entropy assignments: keep the key name, redact only the value.
+    def _redact_value(m: "re.Match[str]") -> str:
+        return m.group(0)[: m.start(1) - m.start(0)] + "[REDACTED:high_entropy_secret]" + m.group(0)[m.end(1) - m.start(0):]
+
+    out = _ENTROPY_ASSIGN_RE.sub(_redact_value, out)
+    return out
+
+
 def scan_secrets(text: str) -> list[SecretFinding]:
     findings: list[SecretFinding] = []
     for i, line in enumerate(text.splitlines(), start=1):

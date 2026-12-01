@@ -135,6 +135,60 @@ def test_fetch_github_pr_404(monkeypatch):
     assert exc.value.status_code == 404
 
 
+# --- bounded base-file context (Carbon fix #2) --------------------------------
+
+def test_format_repo_context_renders_excerpts():
+    from gatekeeper_cloud.github import format_repo_context
+
+    assert format_repo_context(None) == ""
+    assert format_repo_context([]) == ""
+    out = format_repo_context([
+        {"path": "src/app.py", "excerpt": "def price(x):\n    return x * 2\n"},
+        {"path": "", "excerpt": "ignored"},
+    ])
+    assert "--- base file: src/app.py ---" in out
+    assert "def price(x):" in out
+
+
+def test_fetch_base_file_context_reads_bounded_excerpts(monkeypatch):
+    import base64
+
+    from gatekeeper_cloud.github import fetch_base_file_context
+
+    def fake_get(url, headers=None, timeout=None, follow_redirects=False, **kwargs):
+        if "/contents/src/app.py" in url:
+            return _FakeResp(200, {
+                "encoding": "base64",
+                "size": 42,
+                "content": base64.b64encode(b"def price(x):\n    return x * 2\n").decode(),
+            })
+        if "/contents/README.md" in url:
+            return _FakeResp(200, {"encoding": "base64", "size": 9,
+                                    "content": base64.b64encode(b"# Title\n").decode()})
+        return _FakeResp(404, {})
+
+    monkeypatch.setattr(httpx, "get", fake_get)
+    ctx = fetch_base_file_context("o", "r", "base123", ["src/app.py", "README.md", "notes.txt"])
+    assert [c["path"] for c in ctx] == ["src/app.py"]  # only code files, max 3
+    assert "def price(x):" in ctx[0]["excerpt"]
+
+
+def test_fetch_base_file_context_skips_oversized_files(monkeypatch):
+    import base64
+
+    from gatekeeper_cloud.github import fetch_base_file_context
+
+    def fake_get(url, headers=None, timeout=None, follow_redirects=False, **kwargs):
+        return _FakeResp(200, {
+            "encoding": "base64",
+            "size": 500_000,
+            "content": base64.b64encode(b"x").decode(),
+        })
+
+    monkeypatch.setattr(httpx, "get", fake_get)
+    assert fetch_base_file_context("o", "r", "base123", ["src/app.py"]) == []
+
+
 def test_fetch_github_pr_rejects_non_github_url():
     with pytest.raises(GitHubError):
         fetch_github_pr("https://evil.com/o/r/pull/1")

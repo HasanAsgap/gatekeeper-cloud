@@ -127,9 +127,33 @@ Daily, honest build log. Times in WIB (Asia/Jakarta).
   `tests/__init__.py` (0 bytes, standard package marker). Shared-path
   similarity: LICENSE 0.95 (standard MIT boilerplate), README.md 0.01,
   tests/test_policy.py 0.06, tests/test_tools.py 0.15, .env.example 0.17.
-- **Live-LLM credential note:** the registered Anthropic account holds
-  $0 credits (API calls blocked) and the Gemini connector is an
-  unfilled template — so live mode is fully wired and proven with
-  mocked HTTP, but the deployed demo needs a fresh free-tier Gemini API
-  key set as a Vercel env var before a judge can see live LLM runs.
-  Until then the honest stub badge stays on.
+- **Live-LLM credential note (updated Dec 1, 2026, evening):** a fresh
+  free-tier Gemini API key is now set as a Vercel env var and the deployed
+  demo runs live Gemini (`/healthz` reports `LLM: live (gemini-3.5-flash)`;
+  verified on `safe-typo-docs` and on a zero-regex semantic injection that
+  deterministic mode misses). The registered Anthropic account still holds
+  $0 credits, so Anthropic stays a fallback only. The honest stub badge
+  remains for runs without a key.
+- **Upstash Redis (still needs AL):** the code already supports Upstash
+  (`store.py`, `UPSTASH_REDIS_REST_URL` + `UPSTASH_REDIS_REST_TOKEN`) but no
+  Upstash account exists yet — AL needs to create the free (no-card)
+  Upstash Redis database and paste the two env vars into the Vercel
+  dashboard. Without it, `/tmp` SQLite still splits across Vercel
+  instances (stale `Recent runs`); verdicts + inline traces are unaffected.
+- **Carbon review fix (Dec 1, 2026, evening; judge Carbon 77/100 NO-GO):**
+  secret leak to LLM closed (BLOCK runs never call the LLM; all outbound
+  text redacted via `redact_secrets`); `write_patch` removed from the
+  reviewer tool declarations; 25 new mocked-HTTP unit tests for the LLM
+  layer (`tests/test_llm_agents.py`); SafeFixer now produces genuine
+  hygiene follow-up patches or a "Verified clean diff (0 edits needed)"
+  label; 1-click red-team PolicyGate veto simulation on the dashboard;
+  bounded base-file context for ≤3-file GitHub PRs; 1 LLM call per run
+  (rate limit counted once, summary folded into the review); duplicate SSE
+  events removed; persistent per-thread SQLite connections
+  (`PRAGMA synchronous=NORMAL`, bench 2.6 → ~230 runs/sec);
+  `protected_path_touched` capped at +30 with all paths listed; BLOCK
+  reserved for ALWAYS_BLOCK / destructive code; `ci_status` always
+  populated; README quickstart fixed; docs re-synced; dynamic live/stub
+  badge; GitHub Action dogfooded in CI. Eval 52/52, 0 unsafe auto-fix.
+  Waiting for re-judge. Video v3 re-record is a separate follow-up (not
+  done in this run).

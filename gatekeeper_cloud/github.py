@@ -12,6 +12,7 @@ Safety contract:
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import hmac
 import os
@@ -23,6 +24,7 @@ import httpx
 
 from .http import httpx_kwargs
 from .messages import PRInput
+from .tools.diff import parse_diff
 
 _PR_URL_RE = re.compile(
     r"^https://github\.com/([A-Za-z0-9_.-]{1,100})/([A-Za-z0-9_.-]{1,100})/pull/(\d{1,10})/?$"
@@ -35,6 +37,69 @@ _ALLOWED_GITHUB_HOSTS: frozenset[str] = frozenset({
 })
 
 MAX_GITHUB_DIFF_BYTES = 1_000_000
+
+# Code extensions eligible for bounded base-file context reads (<=3 files).
+_CODE_CONTEXT_EXTENSIONS: frozenset[str] = frozenset({
+    ".py", ".js", ".ts", ".jsx", ".tsx", ".go", ".java", ".rs", ".rb",
+    ".php", ".c", ".cpp", ".h", ".cs",
+})
+_MAX_CONTEXT_FILES = 3
+_MAX_CONTEXT_CHARS_PER_FILE = 6000
+_MAX_CONTEXT_FILE_BYTES = 100_000
+
+
+def format_repo_context(repo_context: list[dict[str, Any]] | None) -> str:
+    """Render bounded base-branch excerpts for the LLM reviewer prompt."""
+    if not repo_context:
+        return ""
+    parts: list[str] = []
+    for item in repo_context:
+        path = str(item.get("path", ""))
+        excerpt = str(item.get("excerpt", ""))
+        if not path or not excerpt:
+            continue
+        parts.append(f"--- base file: {path} ---\n{excerpt}")
+    return "\n\n".join(parts)
+
+
+def fetch_base_file_context(
+    owner: str,
+    repo: str,
+    base_sha: str,
+    paths: list[str],
+) -> list[dict[str, Any]]:
+    """Fetch bounded base-branch excerpts for up to 3 code files.
+
+    Read-only GitHub Contents API calls, each size-capped; any failure
+    degrades to "no context" for that file (never fails the whole run).
+    """
+    code_paths = []
+    seen: set[str] = set()
+    for path in paths:
+        ext = os.path.splitext(path.lower())[1]
+        if ext in _CODE_CONTEXT_EXTENSIONS and path not in seen:
+            seen.add(path)
+            code_paths.append(path)
+        if len(code_paths) >= _MAX_CONTEXT_FILES:
+            break
+    context: list[dict[str, Any]] = []
+    for path in code_paths:
+        try:
+            url = f"https://api.github.com/repos/{owner}/{repo}/contents/{path}?ref={base_sha}"
+            resp = _safe_github_get(url, accept="application/vnd.github+json")
+            if resp.status_code != 200:
+                continue
+            data = resp.json()
+            if not isinstance(data, dict) or data.get("encoding") != "base64":
+                continue
+            if int(data.get("size", 0) or 0) > _MAX_CONTEXT_FILE_BYTES:
+                continue
+            raw = base64.b64decode(str(data.get("content", "")))
+            text = raw.decode("utf-8", "replace")[:_MAX_CONTEXT_CHARS_PER_FILE]
+            context.append({"path": path, "excerpt": text})
+        except Exception:
+            continue
+    return context
 
 
 class GitHubError(ValueError):
@@ -132,6 +197,7 @@ def fetch_github_pr(
     title = str(meta.get("title") or f"{owner}/{repo}#{number}")
     body = str(meta.get("body") or "")
     head_sha = str((meta.get("head") or {}).get("sha") or "")
+    base_sha = str((meta.get("base") or {}).get("sha") or "")
 
     # Fetch unified diff via GitHub API media type (falls back to .diff if needed).
     try:
@@ -151,6 +217,18 @@ def fetch_github_pr(
 
     raw_bytes = diff_resp.content[:max_diff_bytes]
     diff_text = raw_bytes.decode("utf-8", "replace")
+
+    # Bounded base-branch context: for PRs touching <=3 code files, let the
+    # LLM reviewer read surrounding definitions, not just the diff hunk.
+    # (Checked via PolicyGate READ_FILE in the orchestrator before use.)
+    repo_context: list[dict[str, Any]] = []
+    if base_sha:
+        try:
+            diff_paths = parse_diff(diff_text).paths
+        except Exception:
+            diff_paths = []
+        if diff_paths:
+            repo_context = fetch_base_file_context(owner, repo, base_sha, diff_paths)
 
     # Fetch CI Check Runs and Commit Statuses (ADR-3: never run PR code).
     ci_checks: list[dict[str, Any]] = []
@@ -211,6 +289,7 @@ def fetch_github_pr(
         test_command=None,  # ADR-3: never execute untrusted PR code
         ci_checks=ci_checks,
         repo_meta=repo_meta,
+        repo_context=repo_context or None,
     )
 
 

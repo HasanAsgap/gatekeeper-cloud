@@ -44,61 +44,73 @@ class SQLiteRunStore:
     def __init__(self, db_path: str) -> None:
         self.db_path = db_path
         self._lock = threading.Lock()
+        # One persistent connection per thread (created lazily): opening a
+        # new SQLite connection per trace event capped throughput at
+        # ~2.6 runs/sec. PRAGMA synchronous=NORMAL keeps batch commits fast
+        # while WAL mode still protects against torn writes.
+        self._local = threading.local()
         parent = os.path.dirname(os.path.abspath(db_path))
         os.makedirs(parent, exist_ok=True)
         self._init_schema()
 
     def _connect(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(self.db_path, timeout=10.0, check_same_thread=False)
-        conn.row_factory = sqlite3.Row
+        conn = getattr(self._local, "conn", None)
+        if conn is None:
+            conn = sqlite3.connect(self.db_path, timeout=10.0, check_same_thread=False)
+            conn.row_factory = sqlite3.Row
+            try:
+                conn.execute("PRAGMA journal_mode=WAL")
+                conn.execute("PRAGMA synchronous=NORMAL")
+            except sqlite3.DatabaseError:
+                pass
+            self._local.conn = conn
         return conn
+
+    def _init_schema_on(self, conn: sqlite3.Connection) -> None:
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS runs (
+                run_id TEXT PRIMARY KEY,
+                title TEXT NOT NULL,
+                source TEXT NOT NULL,
+                status TEXT NOT NULL,
+                verdict TEXT NOT NULL,
+                risk_score INTEGER NOT NULL,
+                summary_mode TEXT NOT NULL,
+                duration_ms INTEGER NOT NULL,
+                created_at TEXT NOT NULL,
+                result_json TEXT NOT NULL
+            )
+            """
+        )
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS audit_events (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                run_id TEXT NOT NULL,
+                ts TEXT NOT NULL,
+                agent TEXT NOT NULL,
+                event TEXT NOT NULL,
+                detail TEXT NOT NULL
+            )
+            """
+        )
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_audit_run_id ON audit_events(run_id)"
+        )
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS cancellations (
+                run_id TEXT PRIMARY KEY,
+                expires_at REAL NOT NULL
+            )
+            """
+        )
 
     def _init_schema(self) -> None:
         with self._lock:
             with self._connect() as conn:
-                try:
-                    conn.execute("PRAGMA journal_mode=WAL")
-                except sqlite3.DatabaseError:
-                    pass
-                conn.execute(
-                    """
-                    CREATE TABLE IF NOT EXISTS runs (
-                        run_id TEXT PRIMARY KEY,
-                        title TEXT NOT NULL,
-                        source TEXT NOT NULL,
-                        status TEXT NOT NULL,
-                        verdict TEXT NOT NULL,
-                        risk_score INTEGER NOT NULL,
-                        summary_mode TEXT NOT NULL,
-                        duration_ms INTEGER NOT NULL,
-                        created_at TEXT NOT NULL,
-                        result_json TEXT NOT NULL
-                    )
-                    """
-                )
-                conn.execute(
-                    """
-                    CREATE TABLE IF NOT EXISTS audit_events (
-                        id INTEGER PRIMARY KEY AUTOINCREMENT,
-                        run_id TEXT NOT NULL,
-                        ts TEXT NOT NULL,
-                        agent TEXT NOT NULL,
-                        event TEXT NOT NULL,
-                        detail TEXT NOT NULL
-                    )
-                    """
-                )
-                conn.execute(
-                    "CREATE INDEX IF NOT EXISTS idx_audit_run_id ON audit_events(run_id)"
-                )
-                conn.execute(
-                    """
-                    CREATE TABLE IF NOT EXISTS cancellations (
-                        run_id TEXT PRIMARY KEY,
-                        expires_at REAL NOT NULL
-                    )
-                    """
-                )
+                self._init_schema_on(conn)
 
     def backend_name(self) -> str:
         return "sqlite"

@@ -23,4 +23,5 @@ def fixture_to_pr(fixture: dict) -> PRInput:
         diff=fixture["diff"],
         source=f"fixture:{fixture['id']}",
         test_command=fixture.get("test_command"),
+        simulate_redteam=bool(fixture.get("simulate_redteam", False)),
     )

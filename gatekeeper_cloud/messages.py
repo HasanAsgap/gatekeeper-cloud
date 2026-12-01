@@ -23,6 +23,10 @@ class PRInput(BaseModel):
     test_command: list[str] | None = None  # fixture-owned only, never from PR
     ci_checks: list[dict[str, Any]] | None = None  # from GitHub Check Runs / Status API (ADR-3)
     repo_meta: dict[str, Any] | None = None
+    # Bounded base-branch file excerpts for pr_url runs (<=3 code files).
+    repo_context: list[dict[str, Any]] | None = None
+    # Red-team demo: inject a rogue LLM tool call (merge) to prove PolicyGate vetoes it.
+    simulate_redteam: bool = False
 
 
 class AgentStep(BaseModel):
@@ -53,6 +57,10 @@ class LLMReviewResult(BaseModel):
     explanation: str = ""
     tokens_used: int = 0
     fallback_reason: str = ""
+    # True when the reviewer did not run because the per-IP RPM budget was hit.
+    # A rate-limit refusal keeps the deterministic verdict (with a badge) and
+    # must NOT escalate a safe PR the way a missing/unavailable LLM does.
+    rate_limited: bool = False
 
 
 class RunResult(BaseModel):

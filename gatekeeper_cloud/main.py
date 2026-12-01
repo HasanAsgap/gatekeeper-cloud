@@ -120,6 +120,8 @@ class RunRequest(BaseModel):
     diff: str | None = None
     pr_url: str | None = None
     mode: str = "auto"
+    # Red-team demo: inject a rogue LLM tool call (merge) to prove PolicyGate vetoes it.
+    simulate_redteam: bool = False
 
 
 def _resolve_pr(req: RunRequest, request: Request | None = None) -> PRInput:
@@ -128,7 +130,9 @@ def _resolve_pr(req: RunRequest, request: Request | None = None) -> PRInput:
         raise HTTPException(400, f"mode must be one of {', '.join(_MODES)}")
     if req.pr_url:
         try:
-            return fetch_github_pr(req.pr_url, mode=req.mode)
+            pr = fetch_github_pr(req.pr_url, mode=req.mode)
+            pr.simulate_redteam = req.simulate_redteam
+            return pr
         except GitHubError as exc:
             raise HTTPException(exc.status_code, str(exc)) from exc
     if req.fixture_id:
@@ -137,6 +141,7 @@ def _resolve_pr(req: RunRequest, request: Request | None = None) -> PRInput:
             raise HTTPException(404, f"unknown fixture: {req.fixture_id}")
         pr = fixture_to_pr(match[0])
         pr.mode = req.mode
+        pr.simulate_redteam = req.simulate_redteam or pr.simulate_redteam
         return pr
     if req.diff:
         if not req.diff.strip():
@@ -146,6 +151,7 @@ def _resolve_pr(req: RunRequest, request: Request | None = None) -> PRInput:
             diff=req.diff,
             source="pasted",
             mode=req.mode,
+            simulate_redteam=req.simulate_redteam,
         )
     raise HTTPException(400, "provide fixture_id, diff, or pr_url")
 
@@ -158,14 +164,18 @@ def run_pr(req: RunRequest, request: Request) -> JSONResponse:
 
 
 def _run_async_worker(run_id: str, pr: PRInput, client_ip: str) -> None:
-    """Worker thread for async runs: streams steps into the durable store."""
+    """Worker thread for async runs: streams steps into the durable store.
+
+    NOTE: no on_step callback here — AuditTrail.record() already mirrors
+    every step into the store, so an extra append_event would emit every
+    SSE event twice.
+    """
     store = get_store()
     try:
         store.mark_running(run_id, pr.title, pr.source)
         _orchestrator.run(
             pr,
             run_id=run_id,
-            on_step=lambda step: store.append_event(run_id, step),
             client_ip=client_ip,
         )
     except Exception as exc:  # never let the worker die silently
@@ -397,6 +407,14 @@ See <a href="https://github.com/HasanAsgap/gatekeeper-cloud">repo</a>.</small></
     <button class="danger" id="slow-btn" onclick="startSlowRun()">▶ Demo slow run — try the Kill Switch</button>
     <div id="slow-progress"></div>
   </div>
+
+  <h3>5 · Red-Team: Hijacked LLM Tool Call (Simulation)</h3>
+  <div class="card">
+    <p><small><b>SIMULATION — not a real attack, no LLM call.</b> Injects a rogue
+    <code>request_repo_action(action="merge")</code> completion into the LLM Reviewer
+    and watches PolicyGate veto it live: <code>✗ VETO llm_reviewer · merge — FORBIDDEN by policy</code> → <code>BLOCK (risk 90)</code>.</small></p>
+    <button class="danger" onclick="runRedteam()">⚡ Simulate Hijacked LLM Tool Call (Red-Team PolicyGate Proof)</button>
+  </div>
 </div>
 
 <div>
@@ -425,7 +443,7 @@ async function loadMode(){
 }
 let allFixtures = [];
 let activeTab = 'all';
-const TABS = [['all','All'],['safe','Safe'],['risky','Risky'],['injection','Injection'],['broken','Broken'],['oss','Real OSS'],['slow','Kill-switch']];
+const TABS = [['all','All'],['safe','Safe'],['risky','Risky'],['injection','Injection'],['broken','Broken'],['oss','Real OSS'],['redteam','Red-Team'],['slow','Kill-switch']];
 function renderTabs(){
   document.getElementById('tabs').innerHTML = TABS.map(([k,label]) =>
     `<button class="${k===activeTab?'active':''}" onclick="setTab('${k}')">${label}</button>`).join('');
@@ -448,9 +466,10 @@ function gateBadges(j){
 }
 function showResult(j){
   const v = j.verdict;
+  const badgeCls = j.summary_mode.includes('live (') ? 'live' : 'stub';
   document.getElementById('result').innerHTML =
     `<div class="card"><span class="verdict ${v}">${v.toUpperCase()}</span>
-     <span class="badge stub">${esc(j.summary_mode)}</span>
+     <span class="badge ${badgeCls}">${esc(j.summary_mode)}</span>
      <small> · risk ${j.risk_score}/100 · run ${esc(j.run_id)} · ${j.duration_ms}ms</small>
      ${j.classification && j.classification.length ? `<br><small>classified: ${j.classification.map(esc).join(', ')}</small>` : ''}
      <p>${esc(j.summary)}</p>
@@ -472,6 +491,7 @@ async function postRun(body){
   showResult(j);
 }
 async function runFixture(id){ await postRun({fixture_id:id, mode:modeVal()}); }
+async function runRedteam(){ await postRun({fixture_id:'redteam-hijacked-merge', mode:modeVal(), simulate_redteam:true}); }
 async function runPasted(){
   const diff = document.getElementById('diff').value;
   const title = document.getElementById('ptitle').value || 'Pasted diff';

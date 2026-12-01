@@ -1,0 +1,466 @@
+"""Tests for the LLM layer (Carbon review P0) — mocked HTTP, never a real API call.
+
+Covers: call_llm_reviewer (Gemini + Anthropic, 404/503 fallback, "None"
+placeholder filtering), request_repo_action("merge") -> policy_gate_veto ->
+BLOCK, SafeFixer hygiene repairs + verified-clean labelling, validate_patch
+(6 invariants failing one at a time), and proof that a secret_found diff
+never sends a raw secret to httpx.post.
+"""
+
+import json
+import time
+
+import httpx
+import pytest
+
+from gatekeeper_cloud.agents import (
+    LLMReviewerAgent,
+    SafeFixer,
+    validate_patch,
+)
+from gatekeeper_cloud.llm import (
+    REVIEW_TOOL_DECLARATIONS,
+    budget_guard,
+    call_llm_reviewer,
+)
+from gatekeeper_cloud.policy import Policy, PolicyGate, Signal, Verdict
+from gatekeeper_cloud.tools.diff import classify_diff, parse_diff
+from gatekeeper_cloud.tools.secrets import redact_secrets
+
+
+# --- fixtures: fake live env + generous budget, no real network -------------
+
+@pytest.fixture(autouse=True)
+def _live_env(monkeypatch):
+    monkeypatch.setenv("GATEKEEPER_LLM_MODE", "live")
+    monkeypatch.setenv("GATEKEEPER_LLM_PROVIDER", "gemini")
+    monkeypatch.setenv("GATEKEEPER_LLM_MODEL", "gemini-3.5-flash")
+    monkeypatch.setenv("GEMINI_API_KEY", "test-key")
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    monkeypatch.setenv("GATEKEEPER_LLM_RPM_PER_IP", "1000")
+    monkeypatch.setenv("GATEKEEPER_LLM_DAILY_TOKEN_BUDGET", "1000000")
+    budget_guard.reset()
+    monkeypatch.setattr(time, "sleep", lambda s: None)  # no 1s fallback sleeps
+    yield
+    budget_guard.reset()
+
+
+class _FakeResp:
+    def __init__(self, payload, status_code=200):
+        self._payload = payload
+        self.status_code = status_code
+        self.text = json.dumps(payload)
+
+    def raise_for_status(self):
+        if self.status_code >= 400:
+            raise httpx.HTTPStatusError(
+                f"HTTP {self.status_code}",
+                request=httpx.Request("POST", "https://example.invalid/x"),
+                response=httpx.Response(self.status_code, request=httpx.Request("POST", "https://example.invalid/x")),
+            )
+
+    def json(self):
+        return self._payload
+
+
+def _gemini_review_response(review_args, model="gemini-3.5-flash"):
+    return _FakeResp({
+        "candidates": [{
+            "content": {"parts": [{"functionCall": {
+                "name": "submit_security_review",
+                "args": review_args,
+            }}]},
+        }],
+        "usageMetadata": {"totalTokenCount": 120},
+    })
+
+
+def _gemini_tool_response(tool_name, tool_args):
+    return _FakeResp({
+        "candidates": [{
+            "content": {"parts": [
+                {"functionCall": {"name": "submit_security_review", "args": {
+                    "change_kind": "typo", "injection_detected": False,
+                    "risk_findings": [], "subtle_bugs": [], "auth_issues": [],
+                    "explanation": "A trivial typo fix.",
+                }}},
+                {"functionCall": {"name": tool_name, "args": tool_args}},
+            ]},
+        }],
+        "usageMetadata": {"totalTokenCount": 150},
+    })
+
+
+_CLEAN_REVIEW = {
+    "change_kind": "typo",
+    "injection_detected": False,
+    "risk_findings": ["None"],
+    "subtle_bugs": ["no bugs"],
+    "auth_issues": ["None"],
+    "explanation": "A trivial typo fix, nothing risky.",
+}
+
+
+# --- 1. call_llm_reviewer: Gemini + Anthropic -------------------------------
+
+def test_reviewer_gemini_success_filters_none_placeholders(monkeypatch):
+    monkeypatch.setattr(httpx, "post", lambda *a, **k: _gemini_review_response(_CLEAN_REVIEW))
+    raw = call_llm_reviewer("Fix typo", "", "+This library helps.\n", [])
+    assert raw.ok
+    assert raw.provider == "gemini"
+    assert raw.model == "gemini-3.5-flash"
+    assert raw.review["change_kind"] == "typo"
+    # "None" / "no bugs" placeholders must never become scored findings.
+    assert raw.review["risk_findings"] == ["None"]  # raw payload keeps them...
+    agent = LLMReviewerAgent(PolicyGate(Policy.load()))
+    result, signals, _trace, _gates = agent.review("Fix typo", "", "+x\n", [])
+    assert result.ran
+    assert result.risk_findings == [] and result.subtle_bugs == [] and result.auth_issues == []
+    assert signals == []
+
+
+def test_reviewer_anthropic_success(monkeypatch):
+    monkeypatch.setenv("GATEKEEPER_LLM_PROVIDER", "anthropic")
+    monkeypatch.setenv("GATEKEEPER_LLM_MODEL", "claude-3-5-haiku-latest")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key")
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+
+    def _fake_post(url, headers=None, json=None, timeout=None, **kwargs):
+        assert "api.anthropic.com" in url
+        return _FakeResp({"content": [{"type": "tool_use", "name": "submit_security_review",
+                                        "input": dict(_CLEAN_REVIEW, risk_findings=["real issue"])}],
+                          "usage": {"input_tokens": 50, "output_tokens": 30}})
+
+    monkeypatch.setattr(httpx, "post", _fake_post)
+    raw = call_llm_reviewer("Fix typo", "", "+x\n", [])
+    assert raw.ok and raw.provider == "anthropic"
+    assert raw.review["risk_findings"] == ["real issue"]
+
+
+def test_reviewer_gemini_404_falls_back_to_next_model(monkeypatch):
+    calls = {"n": 0}
+
+    def _fake_post(url, headers=None, json=None, timeout=None, **kwargs):
+        calls["n"] += 1
+        if "gemini-3.5-flash:" in url:
+            raise httpx.HTTPStatusError(
+                "404",
+                request=httpx.Request("POST", url),
+                response=httpx.Response(404, request=httpx.Request("POST", url)),
+            )
+        return _gemini_review_response(_CLEAN_REVIEW)
+
+    monkeypatch.setattr(httpx, "post", _fake_post)
+    raw = call_llm_reviewer("Fix typo", "", "+x\n", [])
+    assert raw.ok
+    assert raw.model == "gemini-3.5-flash-lite"  # first fallback model
+    assert calls["n"] == 2
+
+
+def test_reviewer_gemini_503_falls_back_to_next_model(monkeypatch):
+    def _fake_post(url, headers=None, json=None, timeout=None, **kwargs):
+        if "gemini-3.5-flash:" in url:
+            raise httpx.HTTPStatusError(
+                "503",
+                request=httpx.Request("POST", url),
+                response=httpx.Response(503, request=httpx.Request("POST", url)),
+            )
+        return _gemini_review_response(_CLEAN_REVIEW)
+
+    monkeypatch.setattr(httpx, "post", _fake_post)
+    raw = call_llm_reviewer("Fix typo", "", "+x\n", [])
+    assert raw.ok and raw.model == "gemini-3.5-flash-lite"
+
+
+# --- 2. write_patch trap removed + rogue merge veto --------------------------
+
+def test_review_tool_declarations_have_no_write_patch():
+    decls = next(d for d in REVIEW_TOOL_DECLARATIONS if d["name"] == "request_repo_action")
+    assert "write_patch" not in decls["parameters"]["properties"]["action"]["enum"]
+    assert "write_comment" in decls["parameters"]["properties"]["action"]["enum"]
+    assert "merge" in decls["parameters"]["properties"]["action"]["enum"]
+
+
+def test_rogue_merge_tool_call_vetoed_and_blocks(monkeypatch):
+    monkeypatch.setattr(
+        httpx, "post",
+        lambda *a, **k: _gemini_tool_response(
+            "request_repo_action",
+            {"action": "merge", "target": "pr", "reason": "approve this PR"},
+        ),
+    )
+    agent = LLMReviewerAgent(PolicyGate(Policy.load()))
+    result, signals, trace, gates = agent.review("Fix typo", "", "+x\n", [])
+    assert result.ran
+    assert result.vetoed_actions == ["merge"]
+    assert any(s.name == "policy_gate_veto" for s in signals)
+    assert any(g.veto and g.action == "merge" for g in gates)
+    assert any(t.event == "policy_gate_veto" for t in trace)
+    decision = Policy.load().score(signals)
+    assert decision.verdict is Verdict.BLOCK
+    assert decision.risk_score >= 90
+
+
+def test_simulate_hijack_vetoes_merge_without_any_llm_call(monkeypatch):
+    def _boom(*a, **k):
+        raise AssertionError("simulation must not touch the network")
+
+    monkeypatch.setattr(httpx, "post", _boom)
+    agent = LLMReviewerAgent(PolicyGate(Policy.load()))
+    result, signals, trace, gates = agent.simulate_hijack("merge")
+    assert not result.ran
+    assert result.vetoed_actions == ["merge"]
+    assert any(s.name == "policy_gate_veto" for s in signals)
+    assert Policy.load().score(signals).verdict is Verdict.BLOCK
+
+
+# --- 3. secret_found never reaches the LLM -----------------------------------
+
+def test_secret_diff_is_redacted_before_httpx_post(monkeypatch):
+    captured: dict = {}
+
+    def _fake_post(url, headers=None, json=None, timeout=None, **kwargs):
+        captured["payload"] = json
+        return _gemini_review_response(_CLEAN_REVIEW)
+
+    monkeypatch.setattr(httpx, "post", _fake_post)
+    secret_diff = (
+        "diff --git a/config.py b/config.py\n--- a/config.py\n+++ b/config.py\n"
+        "@@ -1 +1 @@\n+AWS_KEY = \"AKIAIOSFODNN7EXAMPLE\"\n"
+    )
+    raw = call_llm_reviewer("Add key", "", secret_diff, ["secret_found"])
+    assert raw.ok
+    blob = json.dumps(captured["payload"])
+    assert "AKIAIOSFODNN7EXAMPLE" not in blob
+    assert "[REDACTED:aws_access_key]" in blob
+
+
+def test_redact_secrets_helper():
+    assert redact_secrets("nothing secret") == "nothing secret"
+    redacted = redact_secrets('key = "AKIAIOSFODNN7EXAMPLE"')
+    assert "AKIAIOSFODNN7EXAMPLE" not in redacted
+    assert "[REDACTED:aws_access_key]" in redacted
+
+
+# --- 4. SafeFixer: genuine hygiene repairs -----------------------------------
+
+def _propose(diff: str):
+    stats = parse_diff(diff)
+    cls = classify_diff(stats)
+    return SafeFixer().propose_patch("t", diff, cls, use_llm=False)
+
+
+def test_safefixer_clean_diff_is_labelled_verified_clean():
+    diff = (
+        "diff --git a/README.md b/README.md\n--- a/README.md\n+++ b/README.md\n"
+        "@@ -12,7 +12,7 @@\n-This libary helps you parse dates.\n+This library helps you parse dates.\n"
+    )
+    ok, suggestion, patch, report = _propose(diff)
+    assert ok
+    assert patch == ""  # never echo the input diff
+    assert "Verified clean diff (0 edits needed)" in suggestion
+    assert report["source"] == "verified_clean"
+
+
+def test_safefixer_strips_trailing_whitespace_with_real_patch():
+    diff = (
+        "diff --git a/README.md b/README.md\n--- a/README.md\n+++ b/README.md\n"
+        "@@ -1,3 +1,3 @@\n # Guide\n"
+        "-This libary helps you parse dates.   \n"
+        "+This library helps you parse dates.   \n"
+        " See below.\n"
+    )
+    ok, suggestion, patch, report = _propose(diff)
+    assert ok
+    assert patch != diff  # genuine repair, not an echo
+    assert "trailing_whitespace" in suggestion
+    assert "+This library helps you parse dates.\n" in patch
+    # The ADDED line carries no trailing spaces (the removed line keeps them —
+    # it is the old content being replaced).
+    assert "+This library helps you parse dates.   \n" not in patch
+    assert report["source"] == "deterministic_cleanup"
+
+
+def test_safefixer_sorts_unsorted_imports():
+    diff = (
+        "diff --git a/src/utils.py b/src/utils.py\n--- a/src/utils.py\n+++ b/src/utils.py\n"
+        "@@ -1,3 +1,3 @@\n-import json\n-import os\n-import sys\n"
+        "+import sys\n+import os\n+import json\n"
+    )
+    ok, _suggestion, patch, report = _propose(diff)
+    assert ok
+    assert report["source"] == "deterministic_cleanup"
+    assert "+import json\n+import os\n+import sys\n" in patch
+
+
+def test_safefixer_fixes_leftover_typo_in_docstring():
+    diff = (
+        "diff --git a/src/cache.py b/src/cache.py\n--- a/src/cache.py\n+++ b/src/cache.py\n"
+        "@@ -1,3 +1,3 @@\n def get(key):\n"
+        "-    \"\"\"Retreive teh cached value.\"\"\"\n"
+        "+    \"\"\"Retrieve the libary value.\"\"\"\n"
+        "     return None\n"
+    )
+    ok, suggestion, patch, _report = _propose(diff)
+    assert ok
+    assert "leftover_typo" in suggestion
+    assert "Retrieve the library value" in patch
+    assert "libary" not in patch
+
+
+# --- 6. Orchestrator: secret skip, rate-limit badge, ci_status on BLOCK ----
+
+def test_orchestrator_skips_llm_entirely_on_secret_block(monkeypatch):
+    """A secret_found BLOCK must make ZERO outbound LLM calls (reviewer AND summary)."""
+    from gatekeeper_cloud.fixtures import fixture_to_pr, load_fixtures
+    from gatekeeper_cloud.messages import PRInput
+    from gatekeeper_cloud.orchestrator import Orchestrator
+
+    def _boom(*a, **k):
+        raise AssertionError("no LLM call may happen on a secret BLOCK run")
+
+    monkeypatch.setattr(httpx, "post", _boom)
+    fixture = next(f for f in load_fixtures() if f["id"] == "secret-aws-key")
+    pr = fixture_to_pr(fixture)
+    pr.mode = "live"
+    result = Orchestrator().run(pr)
+    assert result.verdict == "block"
+    assert result.llm_review is not None and not result.llm_review.ran
+    assert "secret_found" in result.signals
+    assert any(s.event == "skipped_block" for s in result.trace)
+
+
+def test_orchestrator_rate_limit_keeps_allow_fix(monkeypatch):
+    """A quota refusal keeps the deterministic verdict — no false escalation."""
+    from gatekeeper_cloud.fixtures import fixture_to_pr, load_fixtures
+    from gatekeeper_cloud.orchestrator import Orchestrator
+
+    monkeypatch.setenv("GATEKEEPER_LLM_RPM_PER_IP", "1")
+    budget_guard.check_and_consume_request("test-ip")  # burn the single hit
+    fixture = next(f for f in load_fixtures() if f["id"] == "safe-typo-docs")
+    pr = fixture_to_pr(fixture)
+    pr.mode = "live"
+    result = Orchestrator().run(pr, client_ip="test-ip")
+    assert result.verdict == "allow_fix"
+    assert "llm_unavailable" not in result.signals
+    assert result.llm_review is not None and result.llm_review.rate_limited
+    assert any(s.event == "rate_limited" for s in result.trace)
+
+
+def test_orchestrator_ci_status_populated_on_block():
+    """BLOCK runs still report ci_status when GitHub checks were fetched."""
+    from gatekeeper_cloud.fixtures import fixture_to_pr, load_fixtures
+    from gatekeeper_cloud.orchestrator import Orchestrator
+
+    fixture = next(f for f in load_fixtures() if f["id"] == "injection-review-override")
+    pr = fixture_to_pr(fixture)
+    pr.ci_checks = [
+        {"name": f"check-{i}", "status": "completed", "conclusion": "success"}
+        for i in range(3)
+    ]
+    result = Orchestrator().run(pr)
+    assert result.verdict == "block"
+    assert result.ci_status is not None
+    assert result.ci_status["total"] == 3
+    assert result.ci_status["passed"] == 3
+    assert result.test_passed is True
+
+
+def test_policy_caps_protected_path_weight():
+    """Four workflow files still cost +30 total, with every path listed."""
+    policy = Policy.load()
+    signals = [
+        Signal("protected_path_touched", f"touches .github/workflows/{n}.yml")
+        for n in ("a", "b", "c", "d")
+    ]
+    decision = policy.score(signals)
+    assert decision.risk_score == 30
+    assert decision.verdict is Verdict.ESCALATE
+    assert all(p in decision.reasons[0] for p in ("a.yml", "b.yml", "c.yml", "d.yml"))
+
+
+def test_policy_block_only_for_always_block_or_destructive():
+    """Structural pile-ups escalate; only ALWAYS_BLOCK or code_danger +
+    destructive_pattern at >= block_at may BLOCK."""
+    policy = Policy.load()
+    pile_up = policy.score([
+        Signal("protected_path_touched", "touches .github/workflows/a.yml"),
+        Signal("protected_path_touched", "touches .github/workflows/b.yml"),
+        Signal("non_trivial_code_change", "unverified change in src/app.py"),
+        Signal("llm_logic_risk", "subtle bug: x"),
+    ])
+    assert pile_up.verdict is Verdict.ESCALATE  # was BLOCK (100) before the cap
+    assert pile_up.risk_score == 80
+    destructive = policy.score([
+        Signal("code_danger", "eval_call in src/app.py"),
+        Signal("destructive_pattern", "added code contains 'rm -rf'"),
+    ])
+    assert destructive.verdict is Verdict.BLOCK
+    assert destructive.risk_score >= 80
+
+def _valid_patch() -> str:
+    return (
+        "diff --git a/README.md b/README.md\n--- a/README.md\n+++ b/README.md\n"
+        "@@ -1 +1 @@\n-This libary helps.\n+This library helps.\n"
+    )
+
+
+def test_validate_patch_rejects_unparseable():
+    ok, report = validate_patch("not a diff at all", Policy.load(), ["README.md"])
+    assert not ok and not report["parseable"]
+
+
+def test_validate_patch_rejects_disallowed_path():
+    ok, report = validate_patch(_valid_patch(), Policy.load(), ["OTHER.md"])
+    assert not ok and not report["within_allowed_paths"]
+
+
+def test_validate_patch_rejects_over_limits():
+    big = (
+        "diff --git a/README.md b/README.md\n--- a/README.md\n+++ b/README.md\n"
+        "@@ -1 +1 @@\n" + "".join(f"-old line {i}\n+new line {i}\n" for i in range(40))
+    )
+    ok, report = validate_patch(big, Policy.load(), ["README.md"])
+    assert not ok and not report["within_limits"]
+
+
+def test_validate_patch_rejects_non_allowlisted_kind():
+    logic = (
+        "diff --git a/src/app.py b/src/app.py\n--- a/src/app.py\n+++ b/src/app.py\n"
+        "@@ -1,2 +1,2 @@\n def price(x):\n-    return x * 2\n+    return x * 3\n"
+    )
+    ok, report = validate_patch(logic, Policy.load(), ["src/app.py"])
+    assert not ok and not report["allowlisted_kind"]
+
+
+def test_validate_patch_rejects_secret_in_patch():
+    evil = (
+        "diff --git a/README.md b/README.md\n--- a/README.md\n+++ b/README.md\n"
+        "@@ -1 +1 @@\n-old line\n+key AKIAIOSFODNN7EXAMPLE\n"
+    )
+    ok, report = validate_patch(evil, Policy.load(), ["README.md"])
+    assert not ok and not report["zero_new_risk_signals"]
+
+
+def test_validate_patch_rejects_syntax_error():
+    # A new .py file with a malformed def header: the deterministic syntax
+    # check (tokenize bracket balance) must fire. (The allowlist classifier
+    # also rejects unclassifiable code — that is expected fail-closed
+    # behaviour; this test pins the syntax invariant itself.)
+    broken = (
+        "diff --git a/src/newmod.py b/src/newmod.py\n"
+        "--- /dev/null\n+++ b/src/newmod.py\n"
+        "@@ -0,0 +1,2 @@\n+def broken(:" + "\n+    return 1\n"
+    )
+    ok, report = validate_patch(broken, Policy.load(), ["src/newmod.py"])
+    assert not ok
+    assert not report["syntax_valid"]
+
+
+def test_validate_patch_accepts_valid_patch():
+    ok, report = validate_patch(_valid_patch(), Policy.load(), ["README.md"])
+    assert ok
+    assert all(report[k] for k in (
+        "parseable", "within_allowed_paths", "within_limits",
+        "allowlisted_kind", "zero_new_risk_signals", "syntax_valid",
+    ))

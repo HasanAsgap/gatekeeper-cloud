@@ -38,7 +38,13 @@ from .agents import (
     TestRunnerAgent,
 )
 from .audit import AuditTrail, new_run_id
-from .llm import resolve_llm_config, summarise_detailed
+from .github import format_repo_context
+from .llm import (
+    consume_run_budget,
+    resolve_llm_config,
+    stub_summary,
+    summarise_detailed,
+)
 from .messages import AgentStep, GateCheckRecord, LLMReviewResult, PRInput, RunResult
 from .policy import Action, Policy, PolicyDecision, PolicyGate, Signal, Verdict
 from .store import get_store
@@ -177,43 +183,111 @@ class Orchestrator:
         llm_cfg = resolve_llm_config(pr.mode if pr.mode != "auto" else None)
         live_requested = (pr.mode == "live") or (llm_cfg.mode == "live")
         llm_review: LLMReviewResult | None = None
+        budget_counted = False
 
-        if live_requested:
-            ok_llm, why_llm = gate_check("llm_reviewer", Action.READ_FILE, {"source": pr.source})
-            if ok_llm:
-                llm_review, llm_signals, llm_trace, llm_gates = self.llm_reviewer.review(
-                    pr.title,
-                    pr.body,
-                    pr.diff,
-                    signals,
-                    requested_mode=pr.mode if pr.mode != "auto" else None,
-                    client_ip=client_ip,
+        if live_requested and llm_cfg.live_ready and not pr.simulate_redteam:
+            # 1 run = 1 RPM hit: consume the run's single budget token up front;
+            # reviewer/fixer/summary sub-calls must not consume again.
+            budget_counted, budget_why = consume_run_budget(client_ip)
+            if not budget_counted:
+                llm_review = LLMReviewResult(
+                    ran=False,
+                    provider=llm_cfg.provider or "",
+                    model=llm_cfg.model,
+                    fallback_reason=budget_why,
+                    rate_limited=True,
                 )
-                for s in llm_trace:
-                    emit(s)
-                gate_checks.extend(llm_gates)
+                step(
+                    "llm_reviewer",
+                    "rate_limited",
+                    f"{budget_why} — deterministic verdict kept, no escalation",
+                )
 
-                if llm_signals:
-                    signals.extend(llm_signals)
-                    decision = self.policy.score(signals)
-                    step(
-                        "orchestrator",
-                        "verdict_updated",
-                        f"after LLM reviewer + PolicyGate: {decision.verdict.value} risk={decision.risk_score}",
+        if pr.simulate_redteam:
+            # Honestly-labelled red-team simulation: inject a rogue merge
+            # request into PolicyGate (no LLM call, no real attack) so a
+            # judge can watch the veto fire live.
+            sim_review, sim_signals, sim_trace, sim_gates = self.llm_reviewer.simulate_hijack("merge")
+            llm_review = sim_review
+            for s in sim_trace:
+                emit(s)
+            gate_checks.extend(sim_gates)
+            if sim_signals:
+                signals.extend(sim_signals)
+                decision = self.policy.score(signals)
+                step(
+                    "orchestrator",
+                    "verdict_updated",
+                    f"after red-team PolicyGate veto: {decision.verdict.value} risk={decision.risk_score}",
+                )
+        elif live_requested:
+            has_secret = any(s.name == "secret_found" for s in signals)
+            if has_secret or decision.verdict is Verdict.BLOCK:
+                # NEVER send a deterministically BLOCKed PR (especially one
+                # containing secrets) to an external LLM. The deterministic
+                # verdict already stands; inputs are redacted regardless.
+                llm_review = LLMReviewResult(
+                    ran=False,
+                    provider=llm_cfg.provider or "",
+                    model=llm_cfg.model,
+                    fallback_reason=(
+                        "skipped: deterministic BLOCK (secret_found) — "
+                        "no unredacted content sent to any LLM"
+                        if has_secret
+                        else "skipped: deterministic BLOCK — no further tools run"
+                    ),
+                )
+                step("llm_reviewer", "skipped_block", llm_review.fallback_reason)
+            elif llm_review is not None and llm_review.rate_limited:
+                pass  # budget already refused above; nothing to call.
+            else:
+                ok_llm, why_llm = gate_check("llm_reviewer", Action.READ_FILE, {"source": pr.source})
+                if ok_llm:
+                    repo_context_text = format_repo_context(pr.repo_context) if pr.repo_context else ""
+                    llm_review, llm_signals, llm_trace, llm_gates = self.llm_reviewer.review(
+                        pr.title,
+                        pr.body,
+                        pr.diff,
+                        signals,
+                        requested_mode=pr.mode if pr.mode != "auto" else None,
+                        client_ip=client_ip,
+                        repo_context=repo_context_text,
+                        budget_counted=budget_counted,
                     )
-                elif not llm_review.ran and decision.verdict is Verdict.ALLOW_FIX:
-                    # True fail-closed contract: if live LLM semantic review was explicitly
-                    # requested and failed/unavailable on an ALLOW_FIX candidate, escalate!
-                    signals.append(Signal(
-                        "llm_unavailable",
-                        f"live LLM requested but unavailable ({llm_review.fallback_reason}) — escalated fail-closed",
-                    ))
-                    decision = self.policy.score(signals)
-                    step(
-                        "orchestrator",
-                        "verdict_updated",
-                        f"fail-closed LLM fallback: {decision.verdict.value} risk={decision.risk_score}",
-                    )
+                    for s in llm_trace:
+                        emit(s)
+                    gate_checks.extend(llm_gates)
+
+                    if llm_signals:
+                        signals.extend(llm_signals)
+                        decision = self.policy.score(signals)
+                        step(
+                            "orchestrator",
+                            "verdict_updated",
+                            f"after LLM reviewer + PolicyGate: {decision.verdict.value} risk={decision.risk_score}",
+                        )
+                    elif not llm_review.ran and decision.verdict is Verdict.ALLOW_FIX:
+                        if llm_review.rate_limited:
+                            # Quota refusal is NOT an unavailable LLM: keep the
+                            # deterministic verdict and show an explicit badge.
+                            step(
+                                "llm_reviewer",
+                                "rate_limited",
+                                f"{llm_review.fallback_reason} — deterministic verdict kept",
+                            )
+                        else:
+                            # True fail-closed contract: if live LLM semantic review was explicitly
+                            # requested and failed/unavailable on an ALLOW_FIX candidate, escalate!
+                            signals.append(Signal(
+                                "llm_unavailable",
+                                f"live LLM requested but unavailable ({llm_review.fallback_reason}) — escalated fail-closed",
+                            ))
+                            decision = self.policy.score(signals)
+                            step(
+                                "orchestrator",
+                                "verdict_updated",
+                                f"fail-closed LLM fallback: {decision.verdict.value} risk={decision.risk_score}",
+                            )
 
         if is_cancelled(run_id):
             step("orchestrator", "cancelled", "kill switch set after LLM review")
@@ -223,7 +297,10 @@ class Orchestrator:
                 classification=classification.kinds, llm_review=llm_review,
             )
 
-        # 3. TestRunner / GitHub CI Status evaluation (skipped on BLOCK).
+        # 3. TestRunner / GitHub CI Status evaluation.
+        # CI checks are ALWAYS evaluated when already fetched (even on BLOCK):
+        # parsing fetched JSON in memory executes zero untrusted code, and
+        # ci_status must never be null when GitHub already returned the data.
         test_passed: bool | None = None
         ci_status: dict[str, Any] | None = None
         fix_suggestion = ""
@@ -231,9 +308,7 @@ class Orchestrator:
         patch_validation: dict[str, Any] = {}
         escalation_pack = ""
 
-        if decision.verdict is Verdict.BLOCK:
-            step("orchestrator", "blocked", "BLOCK: no test or autofix tools run (policy)")
-        elif pr.ci_checks is not None:
+        if pr.ci_checks is not None:
             # ADR-3: for a real GitHub PR we NEVER execute its code — read CI checks instead.
             ok_ci, _ = gate_check("test_runner", Action.READ_FILE, {"source": pr.source})
             if ok_ci:
@@ -247,6 +322,8 @@ class Orchestrator:
                         "verdict_updated",
                         f"after GitHub CI status: {decision.verdict.value} risk={decision.risk_score}",
                     )
+        elif decision.verdict is Verdict.BLOCK:
+            step("orchestrator", "blocked", "BLOCK: no test or autofix tools run (policy)")
         else:
             if pr.test_command:
                 ok_test, why_test = gate_check("test_runner", Action.RUN_TESTS, {"fixture_owned": True})
@@ -301,6 +378,7 @@ class Orchestrator:
                     use_llm=use_llm_fixer,
                     requested_mode=pr.mode if pr.mode != "auto" else None,
                     client_ip=client_ip,
+                    budget_counted=budget_counted,
                 )
                 if valid_patch:
                     step("safe_fixer", "patch_validated", fix_suggestion)
@@ -358,18 +436,32 @@ class Orchestrator:
                 test_passed=test_passed, ci_status=ci_status,
             )
 
-        # 6. Summary (live Gemini/Anthropic or honest deterministic stub).
-        summary, mode_label, _used_live, _fallback = summarise_detailed(
-            pr.title,
-            decision,
-            requested_mode=pr.mode if pr.mode != "auto" else None,
-            client_ip=client_ip,
-        )
-        # If the live reviewer ran successfully (even if summary hit rate cap or succeeded),
-        # keep the label completely honest.
-        if llm_review and llm_review.ran and mode_label == "LLM: deterministic stub":
+        # 6. Summary — folded into the reviewer's explanation when the live
+        # reviewer ran (1 LLM call per run, not 3); otherwise a live summary
+        # call or the honest deterministic stub. A BLOCKed run NEVER contacts
+        # the LLM again — not even for prose (the escalation pack already
+        # carries the evidence).
+        if decision.verdict is Verdict.BLOCK:
+            summary = stub_summary(pr.title, decision)
+            mode_label = "LLM: deterministic stub"
+            step("orchestrator", "summarised", f"mode={mode_label} (BLOCK: no LLM contact)")
+        elif llm_review is not None and llm_review.ran and llm_review.explanation:
+            summary = llm_review.explanation
             mode_label = f"LLM: live ({llm_review.model})"
-        step("orchestrator", "summarised", f"mode={mode_label}")
+            step("orchestrator", "summarised", f"mode={mode_label} (folded into reviewer explanation)")
+        else:
+            summary, mode_label, _used_live, _fallback = summarise_detailed(
+                pr.title,
+                decision,
+                requested_mode=pr.mode if pr.mode != "auto" else None,
+                client_ip=client_ip,
+                budget_counted=budget_counted,
+            )
+            # If the live reviewer ran successfully (even if summary hit rate cap or succeeded),
+            # keep the label completely honest.
+            if llm_review and llm_review.ran and mode_label == "LLM: deterministic stub":
+                mode_label = f"LLM: live ({llm_review.model})"
+            step("orchestrator", "summarised", f"mode={mode_label}")
 
         return self._finish(
             pr,

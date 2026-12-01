@@ -70,6 +70,14 @@ ALWAYS_BLOCK: frozenset[str] = frozenset({
 })
 
 
+# Structural signals whose weight counts ONCE per run, however many times
+# they fire (e.g. touching 4 workflow files is one +30, not +120 — the
+# detail still lists every touched path). Prevents linear over-blocking.
+_CAPPED_SIGNALS: frozenset[str] = frozenset({
+    "protected_path_touched",
+})
+
+
 # Signals that ALWAYS escalate (never ALLOW_FIX), whatever the weighted total says.
 ALWAYS_ESCALATE: frozenset[str] = frozenset({
     "protected_path_touched",
@@ -239,12 +247,31 @@ class Policy:
 
         Weighted sum clamped to [0, 100], plus strict fail-closed floors:
         - Any signal in ALWAYS_BLOCK forces BLOCK (risk >= block_at).
+        - BLOCK is otherwise reserved for destructive code: the combined
+          weight of ``code_danger`` + ``destructive_pattern`` signals
+          reaching ``block_at``. A pile of merely structural signals
+          (protected paths, non-trivial change, LLM logic risk) can only
+          reach ESCALATE, never BLOCK.
+        - Structural signals in _CAPPED_SIGNALS contribute their weight once
+          per run (all touched paths are still listed in the detail).
         - Any signal in ALWAYS_ESCALATE prevents ALLOW_FIX (floors to ESCALATE).
         """
         total = 0
         reasons: list[str] = []
+        capped_seen: dict[str, int] = {}
+        danger_total = 0
         for sig in signals:
             w = self.weights.get(sig.name, sig.weight)
+            if sig.name in _CAPPED_SIGNALS:
+                if sig.name in capped_seen:
+                    # Same structural signal again (e.g. a 2nd workflow file):
+                    # list the extra path in the first reason, add no weight.
+                    idx = capped_seen[sig.name]
+                    reasons[idx] = reasons[idx] + f"; also: {sig.detail}"
+                    continue
+                capped_seen[sig.name] = len(reasons)
+            if sig.name in ("code_danger", "destructive_pattern"):
+                danger_total += w
             total += w
             reasons.append(f"{sig.name}: {sig.detail} (+{w})")
         total = min(total, 100)
@@ -252,8 +279,9 @@ class Policy:
         if any(s.name in ALWAYS_BLOCK for s in signals):
             verdict = Verdict.BLOCK
             total = max(total, self.block_at)
-        elif total >= self.block_at:
+        elif danger_total >= self.block_at:
             verdict = Verdict.BLOCK
+            total = max(total, self.block_at)
         elif total >= self.escalate_at:
             verdict = Verdict.ESCALATE
         else:

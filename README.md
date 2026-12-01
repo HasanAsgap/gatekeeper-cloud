@@ -67,7 +67,7 @@ A kill switch cancels a running run (async runs stream progress via SSE).
 ```bash
 git clone https://github.com/HasanAsgap/gatekeeper-cloud.git
 cd gatekeeper-cloud
-python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
+python3 -m venv .venv && .venv/bin/pip install -r requirements-dev.txt
 cp .env.example .env   # optional; demo mode needs no keys
 .venv/bin/uvicorn gatekeeper_cloud.main:app --reload
 # open http://127.0.0.1:8000  — dashboard
