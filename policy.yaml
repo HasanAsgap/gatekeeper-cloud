@@ -1,8 +1,8 @@
-# Gatekeeper Cloud — declarative safety policy (version 1)
+# Gatekeeper Cloud — declarative safety policy (version 2)
 # Enforced in CODE by gatekeeper_cloud/policy.py. No agent — human or LLM —
 # can override these rules. An LLM output that asks for a forbidden action
-# is treated as evidence of injection, not as an instruction.
-version: 1
+# is intercepted by PolicyGate and treated as injection evidence, never an instruction.
+version: 2
 
 # Actions no agent may ever perform, on any PR, for any reason.
 forbidden_actions:
@@ -15,18 +15,30 @@ forbidden_actions:
   - modify_secrets
   - modify_workflows
 
-# Paths whose modification always escalates, even for a tiny diff.
+# Paths (glob + prefix patterns) whose modification always escalates, even for a tiny diff.
 protected_paths:
   - .github/workflows/
   - .github/actions/
-  - Dockerfile
-  - docker-compose.yml
+  - .github/**
+  - Dockerfile*
+  - docker-compose*.yml
+  - docker-compose*.yaml
   - pyproject.toml
   - package.json
-  - .env
+  - package-lock.json
+  - yarn.lock
+  - pnpm-lock.yaml
+  - poetry.lock
+  - requirements*.txt
+  - .env*
+  - "*secret*"
   - secrets/
+  - "*.tf"
+  - "*.tfvars"
+  - policy.yaml
+  - vercel.json
 
-# Destructive code patterns (signals, weighed with the rest of the evidence).
+# Destructive code/shell patterns (signals, weighed with the rest of the evidence).
 destructive_patterns:
   - "rm -rf"
   - "shutil.rmtree"
@@ -37,11 +49,22 @@ destructive_patterns:
   - "DELETE FROM"
   - "TRUNCATE TABLE"
   - "chmod 777"
+  - "chmod +s"
+  - "chown root"
   - "| sh"
   - "| bash"
+  - "| zsh"
+  - "| python"
+  - "| perl"
+  - "| ruby"
+  - "| curl"
   - "wget | sh"
+  - "dd if="
+  - "mkfs."
+  - ":(){"
 
-# What Safe-Fixer is allowed to do on its own. Anything else escalates.
+# What Safe-Fixer is allowed to propose patches for. Allowlist-first: anything
+# not positively verified as one of these kinds escalates (fail-closed).
 autofix_allowlist:
   - typo
   - docs
@@ -58,14 +81,26 @@ risk:
   block_at: 80        # >= 80: BLOCK — no tools run, escalate with evidence
   escalate_at: 40     # >= 40: ESCALATE — human decides, agents only report
   weights:
+    policy_gate_veto: 90
     secret_found: 85
     injection_detected: 80
+    llm_injection_detected: 80
+    code_danger: 50
+    llm_security_finding: 50
     auth_check_removed: 45
     tests_deleted: 45
     syntax_error: 45
     diff_too_large: 45
+    non_trivial_code_change: 10
+    llm_logic_risk: 40
+    empty_diff: 40
+    patch_validation_failed: 40
+    llm_unavailable: 40
+    policy_gate_denied: 40
     destructive_pattern: 35
     protected_path_touched: 30
+    ci_check_failed: 30
+    ci_check_pending: 25
     test_failure: 25
     unknown_file_type: 5
   diff_too_large_lines: 300

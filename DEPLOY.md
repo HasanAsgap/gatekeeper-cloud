@@ -1,54 +1,65 @@
 # DEPLOY — getting Gatekeeper Cloud live
 
-Status (Day 1, Dec 1, 2026): **Vercel adapter in repo, tested locally;
-no live URL yet.** AL chose Vercel (Option A) at 15:03 WIB — no card needed.
-Local checks: 25/25 tests pass; Mangum smoke test `GET /healthz` → 200
-`{"status":"ok",...}` and `POST /api/run` (fixture safe-typo-docs) → 200,
-verdict `allow_fix`, 7 trace lines.
+Status (Dec 1, 2026, evening): **LIVE on Vercel — https://gatekeeper-cloud.vercel.app/**
+(Vercel Hobby $0, no card, first deployed Dec 1, 2026, 15:17 WIB).
+Auto-deploys on every push to `master`. Verified live: `/healthz` ok,
+dashboard 200, fixture runs return verdicts, 48/48 eval fixtures pass.
 
-## Option A (primary) — Vercel, Hobby $0, no card
+## Primary — Vercel, Hobby $0, no card
 
 Why: no card required on Hobby (personal/non-commercial use — hackathon
 demo fits), and no sleep on idle, so judges (Dec 8–12) never hit a cold
-start. The serverless adapter is already in this repo: `api/index.py`
+start. The serverless adapter is in this repo: `api/index.py`
 (Mangum wrapper, runs dir → `/tmp/gatekeeper-runs`) + `vercel.json`
 (rewrite all routes to `/api/index`) + `mangum==0.19.0` in
-`requirements.txt`. No secrets needed for stub-mode demo.
+`requirements.txt`. No secrets needed for the stub-mode demo.
 
-1. Authorize Vercel via GitHub (AL, ~2 min, no card, no form).
-2. Import repo `HasanAsgap/gatekeeper-cloud`, framework preset: Other.
-3. Deploy; verify from outside: `<url>/healthz` → `{"status":"ok",...}`,
-   then `POST /api/run` with `{"fixture_id": "safe-typo-docs"}` →
-   verdict `allow_fix`.
+To redeploy: push to `master`. To verify from outside:
+`<url>/healthz` → `{"status":"ok",...}`, then `POST /api/run` with
+`{"fixture_id": "safe-typo-docs"}` → verdict `allow_fix`.
 
-Known limitation (honest): `/tmp` is per-instance on serverless, so
-`GET /api/runs/{id}` may 404 if a later request lands on another
-instance. The verdict + inline trace in the `POST /api/run` response
-always work.
+Optional live-LLM env vars (set in the Vercel dashboard, never in the
+repo): `GATEKEEPER_LLM_MODE=live`, `GEMINI_API_KEY` and/or
+`ANTHROPIC_API_KEY`, `GATEKEEPER_LLM_MODEL` (optional; defaults to
+`gemini-2.5-flash` / `claude-3-5-haiku-latest`). Without a key the demo
+stays in honest deterministic-stub mode. Optional GitHub webhook:
+`GITHUB_WEBHOOK_SECRET` (+ `GITHUB_TOKEN` and `GATEKEEPER_WEBHOOK_COMMENT=1`
+to post escalation comments). Optional durable multi-instance store:
+`UPSTASH_REDIS_REST_URL` + `UPSTASH_REDIS_REST_TOKEN`.
 
-## Option B (second URL) — Render, free web service
+Known limitation (honest): without Upstash, the SQLite run store lives
+in the serverless instance's `/tmp` and may not survive a cold start on
+another instance. The verdict + inline trace in the `POST /api/run`
+response always work, and `GET /api/runs/{id}` falls back to the JSONL
+audit trail.
 
-Status: BLOCKED on card. Account created (aldyfitry67@gmail.com, email
-verified Dec 1 13:00 WIB); web service configured (Docker, master,
+## Alternative — Render, free web service: BLOCKED on card
+
+A Render account exists and a web service was configured (Docker, master,
 Oregon, Free $0/month) but NOT deployed — Render requires a card on file
 before any deploy, with a temporary $1 authorization (claimed refundable).
-Card submission did not save ("No card on file" in Billing). If the card
-is saved later, deploy it as the second URL. Caveat: free tier sleeps
-after idle (cold start of tens of seconds for judges).
+The card was never saved ("No card on file" in Billing). If the card is
+saved later, deploy it as a second URL. Caveat: free tier sleeps after
+idle (cold start of tens of seconds for judges).
 
-## Option C — Hugging Face Spaces: DEAD
+## Alternative — Hugging Face Spaces: DEAD
 
 Docker and Gradio SDKs are disabled for new HF accounts ("require a paid
-plan" / PRO). Account `hasanasgap` exists and is email-verified, but no
-Space was created. Do not pursue unless PRO is bought (it is not).
+plan" / PRO). No Space was created. Do not pursue unless PRO is bought
+(it is not).
 
 ## Uptime during judging (Dec 8–12)
 
-- GitHub Actions workflow (to be added Day 2) pings the live URL every
-  few hours and fails if it is down; status badge in README.
+- GitHub Actions workflow `.github/workflows/uptime.yml` pings the live
+  URL every 3 hours and fails if it is down; status badge in README.
 - After submission (Dec 6), `main` is frozen; only uptime hotfixes.
 
-## What AL needs to do
+## Local / Docker
 
-Authorize Vercel via GitHub when the assistant sends the connect link
-(~2 min, no card). That is the only remaining manual step for the live URL.
+```bash
+python -m venv .venv && .venv/bin/pip install -r requirements.txt -r requirements-dev.txt
+.venv/bin/python -m pytest -q        # full suite
+.venv/bin/python -m gatekeeper_cloud.eval
+.venv/bin/uvicorn gatekeeper_cloud.main:app --port 8000
+docker build -t gatekeeper-cloud . && docker run -p 7860:7860 gatekeeper-cloud
+```

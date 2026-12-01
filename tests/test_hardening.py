@@ -136,10 +136,14 @@ def test_gate_uses_real_diff_size_not_hardcoded():
     diff = ("diff --git a/README.md b/README.md\n--- a/README.md\n"
             "+++ b/README.md\n@@ -1 +1 @@\n" + lines + "\n")
     result = orch.run(PRInput(title="Rewrite readme", diff=diff))
-    assert result.verdict == "allow_fix"  # no risk signals at all
-    # ...but 100 changed lines is over the 50-line autofix limit, so the
-    # gate must deny (the old code hardcoded 10 lines and approved it).
+    # 100 changed lines is over the 50-line autofix limit, so the gate must
+    # deny (the old code hardcoded 10 lines and approved it). Per the
+    # fail-closed contract (Neon judge review, P0), a PolicyGate denial on
+    # an ALLOW_FIX candidate upgrades the verdict to ESCALATE — the patch is
+    # too big to verify as a trivial autofix, so a human decides.
+    assert result.verdict == "escalate"
     assert result.fix_suggestion == ""
+    assert "policy_gate_denied" in result.signals
     assert any(s.event == "gate_denied" for s in result.trace)
 
 

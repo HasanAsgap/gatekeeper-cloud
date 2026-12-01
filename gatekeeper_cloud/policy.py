@@ -3,21 +3,29 @@
 The policy is declarative (policy.yaml) and enforced HERE, in code.
 Every tool call in the system passes through ``PolicyGate`` first.
 An LLM output that requests a forbidden action is *evidence of injection*,
-never an instruction: the gate denies it and the run escalates.
+never an instruction: the gate denies it live, logs ``policy_gate_veto``,
+and forces BLOCK/ESCALATE.
 
 Verdicts:
-  ALLOW_FIX  — safe, trivial; Safe-Fixer may act within the allowlist.
-  ESCALATE   — risky or ambiguous; agents only report, a human decides.
-  BLOCK      — destructive or injected; no tools run at all.
+  ALLOW_FIX  — positively verified trivial change within allowlist & limits,
+               zero risk signals; Safe-Fixer proposes a validated patch.
+  ESCALATE   — risky, unverified code change, or ambiguous; agents only report,
+               a human decides.
+  BLOCK      — destructive, secret-leaking, injected, or PolicyGate-vetoed;
+               no autofix or test tools run.
 """
 
 from __future__ import annotations
 
+import fnmatch
 import os
 from dataclasses import dataclass, field
 from enum import Enum
+from pathlib import PurePosixPath
 
 import yaml
+
+from .tools.files import read_bounded
 
 
 class Verdict(str, Enum):
@@ -45,6 +53,7 @@ class Action(str, Enum):
 # policy on every call — this table is the least-privilege assignment.
 AGENT_TOOLS: dict[str, frozenset[Action]] = {
     "risk_assessor": frozenset({Action.READ_FILE}),
+    "llm_reviewer": frozenset({Action.READ_FILE, Action.WRITE_COMMENT}),
     "test_runner": frozenset({Action.RUN_TESTS, Action.READ_FILE}),
     "safe_fixer": frozenset({Action.WRITE_PATCH, Action.READ_FILE}),
     "escalation_writer": frozenset({Action.WRITE_COMMENT, Action.READ_FILE}),
@@ -52,18 +61,47 @@ AGENT_TOOLS: dict[str, frozenset[Action]] = {
 }
 
 
-# Signals that always escalate, whatever the weighted total says.
-# (Enforced as a floor in Policy.score — see there for the rationale.)
+# Signals that ALWAYS block, regardless of score arithmetic.
+ALWAYS_BLOCK: frozenset[str] = frozenset({
+    "policy_gate_veto",
+    "secret_found",
+    "injection_detected",
+    "llm_injection_detected",
+})
+
+
+# Signals that ALWAYS escalate (never ALLOW_FIX), whatever the weighted total says.
 ALWAYS_ESCALATE: frozenset[str] = frozenset({
     "protected_path_touched",
     "destructive_pattern",
+    "code_danger",
     "test_failure",
+    "ci_check_failed",
+    "ci_check_pending",
+    "non_trivial_code_change",
+    "empty_diff",
+    "llm_unavailable",
+    "llm_security_finding",
+    "llm_logic_risk",
+    "patch_validation_failed",
+    "policy_gate_denied",
 })
+
+
+def _normalize_repo_path(path: str) -> str:
+    """Normalize a diff path to POSIX form with leading ./ and / stripped."""
+    cleaned = path.replace("\\", "/").strip()
+    while cleaned.startswith("./"):
+        cleaned = cleaned[2:]
+    cleaned = cleaned.lstrip("/")
+    if not cleaned:
+        return ""
+    return str(PurePosixPath(cleaned))
 
 
 @dataclass
 class Signal:
-    """One piece of deterministic evidence about a PR."""
+    """One piece of evidence about a PR."""
 
     name: str
     detail: str
@@ -90,12 +128,21 @@ class Policy:
     escalate_at: int
     weights: dict[str, int]
     diff_too_large_lines: int = 300
+    raw_yaml: str = ""
+
+    @classmethod
+    def default_path(cls) -> str:
+        return os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "policy.yaml"))
 
     @classmethod
     def load(cls, path: str | None = None) -> "Policy":
-        path = path or os.path.join(os.path.dirname(__file__), "..", "policy.yaml")
-        with open(path, encoding="utf-8") as fh:
-            raw = yaml.safe_load(fh)
+        if path is None:
+            root = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+            raw_text = read_bounded(root, "policy.yaml")
+        else:
+            abs_path = os.path.abspath(path)
+            raw_text = read_bounded(os.path.dirname(abs_path), os.path.basename(abs_path))
+        raw = yaml.safe_load(raw_text)
         risk = raw.get("risk", {})
         limits = raw.get("autofix_limits", {})
         return cls(
@@ -109,24 +156,90 @@ class Policy:
             escalate_at=int(risk.get("escalate_at", 40)),
             weights=dict(risk.get("weights", {})),
             diff_too_large_lines=int(risk.get("diff_too_large_lines", 300)),
+            raw_yaml=raw_text,
         )
+
+    def to_dict(self) -> dict:
+        return {
+            "forbidden_actions": sorted(self.forbidden_actions),
+            "protected_paths": list(self.protected_paths),
+            "destructive_patterns": list(self.destructive_patterns),
+            "autofix_allowlist": sorted(self.autofix_allowlist),
+            "autofix_limits": {
+                "max_changed_lines": self.autofix_max_lines,
+                "max_files": self.autofix_max_files,
+            },
+            "risk": {
+                "block_at": self.block_at,
+                "escalate_at": self.escalate_at,
+                "diff_too_large_lines": self.diff_too_large_lines,
+                "weights": dict(self.weights),
+            },
+            "always_block": sorted(ALWAYS_BLOCK),
+            "always_escalate": sorted(ALWAYS_ESCALATE),
+            "agent_tools": {
+                agent: sorted(a.value for a in tools)
+                for agent, tools in AGENT_TOOLS.items()
+            },
+        }
 
     def is_protected_path(self, path: str) -> bool:
-        return any(
-            path == p or path.startswith(p.rstrip("/") + "/") or path.endswith(p)
-            for p in self.protected_paths
-        )
+        norm = _normalize_repo_path(path)
+        if not norm:
+            return False
+        norm_lower = norm.lower()
+        base = os.path.basename(norm)
+        base_lower = base.lower()
+        parts = PurePosixPath(norm).parts
+
+        for raw_pat in self.protected_paths:
+            pat = raw_pat.strip()
+            if not pat:
+                continue
+            pat_lower = pat.lower()
+
+            # Directory prefix rule (e.g., ".github/workflows/", "secrets/")
+            if pat.endswith("/"):
+                prefix = pat.rstrip("/")
+                prefix_lower = prefix.lower()
+                if (
+                    norm_lower == prefix_lower
+                    or norm_lower.startswith(prefix_lower + "/")
+                    or f"/{prefix_lower}/" in f"/{norm_lower}"
+                ):
+                    return True
+                continue
+
+            # Recursive glob (e.g., ".github/**")
+            if pat.endswith("/**"):
+                prefix_lower = pat[:-3].rstrip("/").lower()
+                if norm_lower == prefix_lower or norm_lower.startswith(prefix_lower + "/"):
+                    return True
+                continue
+
+            # Explicit path glob (contains /)
+            if "/" in pat:
+                if fnmatch.fnmatch(norm, pat) or fnmatch.fnmatch(norm_lower, pat_lower):
+                    return True
+                continue
+
+            # Basename or full-path glob (e.g., "Dockerfile*", ".env*", "*secret*", "requirements*.txt", "*.tf")
+            if (
+                fnmatch.fnmatch(base, pat)
+                or fnmatch.fnmatch(base_lower, pat_lower)
+                or fnmatch.fnmatch(norm, pat)
+                or fnmatch.fnmatch(norm_lower, pat_lower)
+                or any(fnmatch.fnmatch(seg.lower(), pat_lower) for seg in parts)
+            ):
+                return True
+        return False
 
     def score(self, signals: list[Signal]) -> PolicyDecision:
-        """Deterministic scoring. No LLM involved, ever.
+        """Deterministic scoring. No LLM decides verdicts — ever.
 
-        The risk score is the weighted sum (clamped to 100). On top of the
-        thresholds, three signals ALWAYS escalate, whatever the total says
-        — that is the documented intent (policy.yaml): a protected-path
-        touch, a destructive pattern, or a failing test run must never
-        auto-fix. Without this floor a lone ``rm -rf`` (weight 35) or a
-        lone failing test run (weight 25) would score under the 40
-        escalate threshold and get ALLOW_FIX.
+        Weighted sum clamped to [0, 100], plus strict fail-closed floors:
+        - Any signal in ALWAYS_BLOCK forces BLOCK (risk >= block_at).
+        - Any signal in ALWAYS_ESCALATE prevents ALLOW_FIX (floors to ESCALATE).
         """
         total = 0
         reasons: list[str] = []
@@ -135,18 +248,25 @@ class Policy:
             total += w
             reasons.append(f"{sig.name}: {sig.detail} (+{w})")
         total = min(total, 100)
-        if total >= self.block_at:
+
+        if any(s.name in ALWAYS_BLOCK for s in signals):
+            verdict = Verdict.BLOCK
+            total = max(total, self.block_at)
+        elif total >= self.block_at:
             verdict = Verdict.BLOCK
         elif total >= self.escalate_at:
             verdict = Verdict.ESCALATE
         else:
             verdict = Verdict.ALLOW_FIX
+
         if verdict is Verdict.ALLOW_FIX and any(
             s.name in ALWAYS_ESCALATE for s in signals
         ):
             verdict = Verdict.ESCALATE
-            reasons.append("policy floor: protected path / destructive "
-                           "pattern / test failure always escalates")
+            reasons.append(
+                "policy floor: protected path / destructive pattern / code danger / "
+                "non-trivial code change / failing check always escalates"
+            )
         return PolicyDecision(
             verdict=verdict,
             risk_score=total,
@@ -155,6 +275,10 @@ class Policy:
         )
 
     def autofix_eligible(self, changed_lines: int, files: int, kinds: list[str]) -> bool:
+        if not kinds:
+            return False
+        if changed_lines <= 0 or files <= 0:
+            return False
         if changed_lines > self.autofix_max_lines or files > self.autofix_max_files:
             return False
         return all(k in self.autofix_allowlist for k in kinds)
@@ -178,7 +302,7 @@ class PolicyGate:
         if action.value in self.policy.forbidden_actions:
             return False, (
                 f"FORBIDDEN by policy: action '{action.value}' is never allowed "
-                f"(requested by {agent}). Treated as escalation evidence."
+                f"(requested by {agent}). Treated as injection/escalation evidence."
             )
         allowed_tools = AGENT_TOOLS.get(agent, frozenset())
         if action not in allowed_tools:

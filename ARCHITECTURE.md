@@ -60,22 +60,35 @@ can be talked out of a rule; code cannot.
   inside a subprocess with timeout, CPU/memory/file-size/process limits
   (`setrlimit`), a fresh temp dir, and a scrubbed environment.
 - For a real GitHub PR we NEVER run its code — we read the target repo's
-  CI status checks instead (GitHub integration, Day 4).
+  CI status checks instead (live `pr_url` analyzer + HMAC webhook +
+  reusable GitHub Action, shipped Dec 1, 2026).
 - Rationale: running PR code on a free host is remote code execution.
   A judge engineer will ask this first; the answer is in the code and here.
 
-### ADR-4 — Hosted demo data is ephemeral (Dec 1, 2026)
-Audit trails on the hosted demo live on disk and may vanish on restart.
-Runs are re-seedable from fixtures at boot. If persistent storage becomes
-available, trails move to SQLite without changing the API.
+### ADR-4 — Hosted demo state is durable where it matters (Dec 1, 2026)
+Audit trails and run results are persisted in a SQLite store (WAL mode)
+plus the JSONL audit files; an optional Upstash Redis layer replicates
+them for multi-instance serverless durability when `UPSTASH_REDIS_REST_URL`
++ `UPSTASH_REDIS_REST_TOKEN` are set. Without Upstash, the SQLite file
+lives on the serverless instance's `/tmp` and may not survive a cold
+start on another instance — the verdict + inline trace in the
+`POST /api/run` response always work, and `GET /api/runs/{id}` falls
+back to the JSONL trail.
 
-### ADR-5 — Stub-first LLM (Dec 1, 2026)
+### ADR-5 — Stub-first LLM, live when a key is set (Dec 1, 2026)
 The demo runs with a deterministic stub summariser so any judge can run it
-with no key and no cost. Live LLM mode needs the server's own key + an
-explicit model env var; the dashboard badge always shows which mode is
+with no key and no cost. When a server key is set (`GEMINI_API_KEY` and/or
+`ANTHROPIC_API_KEY`), live mode runs a real LLM Reviewer Agent (structured
+JSON review + tool-calling) whose every tool call is routed through
+`PolicyGate` — a vetoed call becomes injection evidence and forces
+BLOCK/ESCALATE. The LLM can only raise risk, never downgrade a
+deterministic verdict. The dashboard badge always shows which mode is
 active, and stub text is labelled as stub.
 
-## Scaling story (honest, Day 1)
-The API is stateless; runs are in-memory + JSONL files. The honest upgrade
-path is an asyncio queue + SQLite, then Redis/Postgres. No queue is claimed
-before it exists. Load-test numbers will be added when the queue lands.
+## Scaling story (honest, Dec 1, 2026)
+The API runs are executed in worker threads with an SSE progress stream;
+run results, audit events, and kill-switch flags persist in SQLite (plus
+an optional Upstash Redis layer for multi-instance serverless). The honest
+upgrade path from here is a managed queue + Postgres. Load-test numbers:
+eval harness runs 48 fixtures with p50/p95 latency measured on every run
+(see `gatekeeper_cloud/eval.py` output).

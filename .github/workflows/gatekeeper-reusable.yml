@@ -1,0 +1,55 @@
+# Reusable GitHub Workflow — adopt Gatekeeper Cloud in any repo in 5 lines:
+#
+#   jobs:
+#     gatekeeper:
+#       uses: HasanAsgap/gatekeeper-cloud/.github/workflows/gatekeeper-reusable.yml@master
+#       with:
+#         fail-on: block
+#
+name: Gatekeeper Cloud Reusable Gate
+
+on:
+  workflow_call:
+    inputs:
+      mode:
+        description: "Review mode (auto | deterministic | live)"
+        required: false
+        type: string
+        default: "deterministic"
+      fail-on:
+        description: "Fail the check on verdict (block | escalate | none)"
+        required: false
+        type: string
+        default: "block"
+    secrets:
+      GEMINI_API_KEY:
+        required: false
+      ANTHROPIC_API_KEY:
+        required: false
+
+jobs:
+  gatekeeper-safety-gate:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - name: Checkout target repo
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Checkout Gatekeeper Cloud
+        uses: actions/checkout@v4
+        with:
+          repository: HasanAsgap/gatekeeper-cloud
+          path: .gatekeeper-cloud
+
+      - name: Run Gatekeeper Cloud Action
+        uses: ./.gatekeeper-cloud/.github/actions/gatekeeper
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        with:
+          mode: ${{ inputs.mode }}
+          fail-on: ${{ inputs.fail-on }}

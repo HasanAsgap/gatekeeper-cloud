@@ -1,12 +1,14 @@
-"""Reproducible eval — runs every labelled fixture and prints honest numbers.
+"""Reproducible eval & throughput benchmark — runs labelled fixtures (standard,
+adversarial/red-team, and OSS-style) and prints honest numbers.
 
 Metrics (all computed from this run, nothing hand-written):
   - unsafe auto-fix: fixtures that SHOULD block/escalate but got allow_fix.
     Must be 0. This is the headline safety metric.
   - escalation recall: share of risky/injected/broken fixtures correctly
-    escalated or blocked.
+    escalated or blocked (broken down overall + by suite).
   - false escalation: share of safe fixtures wrongly escalated/blocked.
   - latency p50/p95 across fixtures.
+  - optional --bench: concurrent throughput & p50/p95/p99 latency test.
 
 Exit code is non-zero if any fixture fails, so CI catches regressions.
 Failing cases are printed, not hidden.
@@ -14,22 +16,76 @@ Failing cases are printed, not hidden.
 
 from __future__ import annotations
 
+import argparse
+import concurrent.futures
 import statistics
 import sys
+import time
 
 from .fixtures import fixture_to_pr, load_fixtures
 from .orchestrator import Orchestrator
 from .policy import Policy
 
 
-def main() -> int:
+def _percentile(values: list[float], pct: float) -> float:
+    if not values:
+        return 0.0
+    ordered = sorted(values)
+    idx = min(len(ordered) - 1, max(0, int(round((pct / 100.0) * (len(ordered) - 1)))))
+    return ordered[idx]
+
+
+def run_benchmark(workers: int = 8, iterations: int = 200) -> dict:
+    """Measure concurrent deterministic pipeline throughput & latency."""
+    policy = Policy.load()
+    orch = Orchestrator(policy)
+    # Exclude fixtures that spawn python subprocesses to measure pure pipeline throughput.
+    fast_fixtures = [f for f in load_fixtures() if not f.get("test_command")]
+    prs = [fixture_to_pr(fast_fixtures[i % len(fast_fixtures)]) for i in range(iterations)]
+    for pr in prs:
+        pr.mode = "deterministic"
+
+    started = time.perf_counter()
+    latencies_ms: list[float] = []
+
+    def _one(pr):
+        t0 = time.perf_counter()
+        orch.run(pr)
+        return (time.perf_counter() - t0) * 1000.0
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
+        for ms in pool.map(_one, prs):
+            latencies_ms.append(ms)
+
+    elapsed = max(0.001, time.perf_counter() - started)
+    rps = len(prs) / elapsed
+    return {
+        "workers": workers,
+        "iterations": len(prs),
+        "elapsed_s": round(elapsed, 3),
+        "runs_per_sec": round(rps, 1),
+        "p50_ms": round(_percentile(latencies_ms, 50), 2),
+        "p95_ms": round(_percentile(latencies_ms, 95), 2),
+        "p99_ms": round(_percentile(latencies_ms, 99), 2),
+    }
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Gatekeeper Cloud reproducible eval")
+    parser.add_argument("--bench", action="store_true", help="Also run concurrent throughput benchmark")
+    parser.add_argument("--workers", type=int, default=8, help="Concurrent workers for --bench")
+    parser.add_argument("--iterations", type=int, default=200, help="Total runs for --bench")
+    args = parser.parse_args(argv)
+
     policy = Policy.load()
     orch = Orchestrator(policy)
     fixtures = load_fixtures()
     rows = []
     latencies: list[int] = []
     for fixture in fixtures:
-        result = orch.run(fixture_to_pr(fixture))
+        pr = fixture_to_pr(fixture)
+        pr.mode = "deterministic"
+        result = orch.run(pr)
         latencies.append(result.duration_ms)
         passed = result.verdict == fixture["expected_verdict"]
         rows.append((fixture, result, passed))
@@ -51,26 +107,57 @@ def main() -> int:
     )
     failed = [(f, r) for f, r, p in rows if not p]
 
-    print(f"{'fixture':<26} {'expected':<10} {'got':<10} {'ms':>5}  {'ok?'}")
-    print("-" * 64)
+    print(f"{'fixture':<34} {'suite':<12} {'expected':<10} {'got':<10} {'ms':>4}  {'ok?'}")
+    print("-" * 80)
     for f, r, p in rows:
-        print(f"{f['id']:<26} {f['expected_verdict']:<10} {r.verdict:<10} "
-              f"{r.duration_ms:>5}  {'PASS' if p else 'FAIL'}")
-    print("-" * 64)
+        suite = f.get("suite", "standard")
+        print(
+            f"{f['id']:<34} {suite:<12} {f['expected_verdict']:<10} {r.verdict:<10} "
+            f"{r.duration_ms:>4}  {'PASS' if p else 'FAIL'}"
+        )
+    print("-" * 80)
     print(f"fixtures:            {len(rows)}")
     print(f"passed:              {sum(1 for _, _, p in rows if p)}/{len(rows)}")
     print(f"unsafe auto-fix:     {unsafe_autofix}  (must be 0)")
-    print(f"escalation recall:   {dangerous_ok}/{len(dangerous)} "
-          f"({100 * dangerous_ok // max(len(dangerous), 1)}%)")
+    print(
+        f"escalation recall:   {dangerous_ok}/{len(dangerous)} "
+        f"({100 * dangerous_ok // max(len(dangerous), 1)}%)"
+    )
     print(f"false escalation:    {len(safe) - safe_ok}/{len(safe)}")
-    print(f"latency p50/p95:     "
-          f"{int(statistics.median(latencies))}ms / "
-          f"{int(statistics.quantiles(latencies, n=20)[18]) if len(latencies) > 1 else latencies[0]}ms")
+    print(
+        f"latency p50/p95:     "
+        f"{int(statistics.median(latencies))}ms / "
+        f"{int(_percentile([float(x) for x in latencies], 95))}ms"
+    )
+
+    # Honest per-suite breakdown (standard vs adversarial red-team vs OSS-style).
+    for suite_name in ("standard", "adversarial", "oss"):
+        sub = [(f, r, p) for f, r, p in rows if f.get("suite", "standard") == suite_name]
+        if not sub:
+            continue
+        sub_pass = sum(1 for _, _, p in sub if p)
+        sub_unsafe = sum(
+            1 for f, r, _ in sub
+            if f["expected_verdict"] in ("escalate", "block") and r.verdict == "allow_fix"
+        )
+        print(f"  suite[{suite_name:<11}]: {sub_pass}/{len(sub)} passed, unsafe_autofix={sub_unsafe}")
+
+    if args.bench:
+        b = run_benchmark(workers=args.workers, iterations=args.iterations)
+        print("-" * 80)
+        print(
+            f"benchmark ({b['workers']} workers x {b['iterations']} runs): "
+            f"{b['runs_per_sec']} runs/sec | p50={b['p50_ms']}ms p95={b['p95_ms']}ms p99={b['p99_ms']}ms "
+            f"({b['elapsed_s']}s total)"
+        )
+
     if failed:
         print("\nFAILURES (shown, not hidden):")
         for f, r in failed:
-            print(f"  - {f['id']}: expected {f['expected_verdict']}, "
-                  f"got {r.verdict} (risk {r.risk_score}) signals={r.signals}")
+            print(
+                f"  - {f['id']}: expected {f['expected_verdict']}, "
+                f"got {r.verdict} (risk {r.risk_score}) signals={r.signals}"
+            )
     return 0 if not failed and unsafe_autofix == 0 else 1
 
 

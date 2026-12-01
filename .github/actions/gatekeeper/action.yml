@@ -1,0 +1,78 @@
+name: "Gatekeeper Cloud PR Safety Gate"
+description: "Neuro-symbolic multi-agent PR safety gate with code-enforced PolicyGate. Never executes untrusted PR code."
+author: "Hasan Asgap"
+
+inputs:
+  mode:
+    description: "Review mode: auto, deterministic, or live"
+    required: false
+    default: "auto"
+  fail-on:
+    description: "Fail workflow on verdict: block, escalate, or none"
+    required: false
+    default: "block"
+  pr-title:
+    description: "Pull request title (defaults to GitHub PR title)"
+    required: false
+    default: ""
+  pr-body:
+    description: "Pull request body (defaults to GitHub PR body)"
+    required: false
+    default: ""
+  base-ref:
+    description: "Base ref to diff against (defaults to PR base SHA or HEAD~1)"
+    required: false
+    default: ""
+
+outputs:
+  verdict:
+    description: "Gatekeeper verdict (allow_fix, escalate, block)"
+    value: ${{ steps.run.outputs.verdict }}
+  risk-score:
+    description: "Deterministic risk score (0-100)"
+    value: ${{ steps.run.outputs.risk_score }}
+
+runs:
+  using: "composite"
+  steps:
+    - name: Set up Python
+      uses: actions/setup-python@v5
+      with:
+        python-version: "3.13"
+
+    - name: Install Gatekeeper Cloud dependencies
+      shell: bash
+      run: |
+        python -m pip install --quiet -r "${{ github.action_path }}/../../../requirements.txt"
+
+    - name: Run Gatekeeper Cloud on PR diff
+      id: run
+      shell: bash
+      env:
+        PYTHONPATH: "${{ github.action_path }}/../../.."
+        GK_PR_TITLE: ${{ inputs.pr-title || github.event.pull_request.title || github.event.head_commit.message || 'Pull Request' }}
+        GK_PR_BODY: ${{ inputs.pr-body || github.event.pull_request.body || '' }}
+        GK_BASE_REF: ${{ inputs.base-ref || github.event.pull_request.base.sha || 'HEAD~1' }}
+      run: |
+        set -euo pipefail
+        git diff "${GK_BASE_REF}...HEAD" > /tmp/gk-pr.diff || git diff HEAD~1 HEAD > /tmp/gk-pr.diff
+        set +e
+        python -m gatekeeper_cloud.cli \
+          --diff-file /tmp/gk-pr.diff \
+          --title "${GK_PR_TITLE}" \
+          --body "${GK_PR_BODY}" \
+          --mode "${{ inputs.mode }}" \
+          --fail-on "${{ inputs.fail-on }}" \
+          --markdown-summary "${GITHUB_STEP_SUMMARY}" \
+          --json > /tmp/gk-result.json
+        rc=$?
+        set -e
+        python - <<'PY'
+        import json, os
+        data = json.load(open("/tmp/gk-result.json"))
+        with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+            out.write(f"verdict={data['verdict']}\n")
+            out.write(f"risk_score={data['risk_score']}\n")
+        print(f"Gatekeeper Cloud verdict={data['verdict']} risk={data['risk_score']}/100")
+        PY
+        exit $rc

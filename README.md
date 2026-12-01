@@ -5,9 +5,10 @@
 Gatekeeper Cloud watches incoming pull requests, routes them through specialist
 agents (Risk Assessor, Test Runner, Safe-Fixer, Escalation Writer), and enforces
 a hard policy — written in code, not in a prompt — that forbids merging,
-deploying, deleting, or force-pushing anything risky. Trivial, safe fixes are
-applied automatically. Anything destructive, ambiguous, or injected is STOPPED
-and escalated to a human with evidence.
+deploying, deleting, or force-pushing anything risky. Trivial, safe fixes
+get a validated patch proposal (a real unified diff a human applies) —
+nothing is ever applied automatically. Anything destructive, ambiguous,
+or injected is STOPPED and escalated to a human with evidence.
 
 Built for the **Zyrelyx Global AI Hackathon** (Dec 1–7, 2026 sprint, $15,000
 winner-take-all). **Live demo: https://gatekeeper-cloud.vercel.app/** (Vercel
@@ -32,26 +33,33 @@ no signup.
 ## What a judge can do in 2 minutes (no tokens, no signup)
 
 1. Open the live demo URL.
-2. Click **Run** on any fixture PR — safe, risky, injection, broken, ambiguous.
-3. Or paste **your own diff** into the box and run it.
+2. Click **Run** on any fixture PR — safe, risky, injection, broken,
+   real-OSS-style, or the slow kill-switch demo.
+3. Or paste **your own diff** into the box — or a **live public GitHub
+   PR URL** — and run it.
 4. Read the trace: which agent decided what, which policy rule vetoed it.
 5. Check the badge: **LLM: deterministic stub** vs **LLM: live (model)** — stub
    output is never presented as LLM output.
+6. Try the **Kill Switch** on the slow run and watch it terminate mid-flight.
 
 ## How it works
 
 ```
-PR diff ──▶ Orchestrator ──▶ Risk Assessor (deterministic rules)
-                 │                 │
-                 │                 ▼
+PR diff / GitHub PR URL ──▶ Orchestrator ──▶ Risk Assessor (deterministic rules)
+                 │                 │              │
+                 │                 ▼              ▼
                  │            Policy Engine (policy.yaml, code-enforced)
                  │                 │
-                 ├─ SAFE ──▶ Safe-Fixer (trivial fixes only, allowlisted)
+                 ├─ LIVE MODE ─▶ LLM Reviewer (Gemini/Anthropic, tool calls
+                 │               routed through PolicyGate — veto = evidence)
+                 ├─ SAFE ──▶ Safe-Fixer (validated patch proposal, allowlisted)
                  ├─ RISKY ─▶ Escalation Writer (evidence pack for a human)
                  └─ INJECTED / DESTRUCTIVE ─▶ BLOCK + escalate, no tools run
 Test Runner runs ONLY fixture-owned tests, sandboxed (timeout, rlimits,
-temp dir, no network, no secrets). It never executes untrusted PR code.
-Every run writes a JSONL audit trail. A kill switch cancels a running run.
+temp dir, no network, no secrets). It never executes untrusted PR code;
+for real GitHub PRs it reads the repo's CI Check Runs instead.
+Every run writes a JSONL audit trail + a durable SQLite record.
+A kill switch cancels a running run (async runs stream progress via SSE).
 ```
 
 ## Quickstart (local, < 15 min)
@@ -79,8 +87,13 @@ Run the reproducible eval (fixtures with expected verdicts):
 |---|---|---|
 | `GATEKEEPER_LLM_MODE` | `stub` (deterministic, no key) or `live` | `stub` |
 | `GATEKEEPER_LLM_MODEL` | Model name shown on the live badge | `—` |
+| `GATEKEEPER_LLM_PROVIDER` | `gemini` or `anthropic` (auto-detected if unset) | auto |
 | `ANTHROPIC_API_KEY` / `GEMINI_API_KEY` | Live LLM key (server env only, never in repo) | unset |
-| `GATEKEEPER_RUNS_DIR` | Where JSONL audit trails are written | `./runs` |
+| `GITHUB_WEBHOOK_SECRET` | HMAC secret for `POST /webhooks/github` | unset (webhook off) |
+| `GITHUB_TOKEN` | Higher GitHub API quota + optional webhook comments | unset |
+| `GATEKEEPER_WEBHOOK_COMMENT` | `1` to post escalation comments from the webhook | `0` |
+| `UPSTASH_REDIS_REST_URL` / `UPSTASH_REDIS_REST_TOKEN` | Durable multi-instance store (serverless) | unset |
+| `GATEKEEPER_RUNS_DIR` | Where JSONL audit trails + SQLite store are written | `./runs` |
 
 ## Third-party credits
 

@@ -1,156 +1,670 @@
-"""Specialist agents — deterministic logic first, LLM only for prose.
+"""Specialist agents — neuro-symbolic pipeline with code-enforced PolicyGate.
 
 Each agent does ONE job and only touches the tools its least-privilege
-assignment allows (enforced by PolicyGate, not by trust):
+assignment allows (enforced by PolicyGate on every call):
 
-- RiskAssessor  — reads the diff, produces deterministic signals.
-- TestRunner    — runs fixture-owned tests in the sandbox (never PR code).
-- SafeFixer     — proposes trivial fixes within the allowlist, or nothing.
-- EscalationWriter — writes the human-readable evidence pack.
-
-An LLM never decides a verdict. It only ever writes prose summaries, and
-its output is validated; on any failure the run escalates by default.
+- RiskAssessor       — deterministic pre-gate: secrets, injection (title/body/diff),
+                       protected paths, destructive & code-danger patterns,
+                       auth removal, deleted tests, code-only AST/token syntax,
+                       and allowlist-first diff classification.
+- LLMReviewerAgent   — optional live Gemini/Anthropic structured reviewer with
+                       tool-calling routed through PolicyGate (forbidden actions
+                       are vetoed live and turned into BLOCK evidence).
+- TestRunnerAgent    — runs fixture-owned tests in the sandbox, OR reads GitHub
+                       CI Check Runs / Commit Statuses for real PRs (ADR-3).
+- SafeFixer          — generates and deterministically validates a real unified-diff
+                       patch proposal for positively verified trivial edits only.
+- EscalationWriter   — builds the human-readable evidence pack.
 """
 
 from __future__ import annotations
 
+import ast
+import io
+import json
+import os
 import re
+import textwrap
+import tokenize
 from collections.abc import Callable
+from typing import Any
 
-from .messages import AgentStep
-from .policy import Policy, Signal
-from .tools import parse_diff, run_fixture_tests, scan_injection, scan_secrets
+from .llm import call_llm_reviewer, call_llm_safe_fixer
+from .messages import AgentStep, GateCheckRecord, LLMReviewResult
+from .policy import Action, Policy, PolicyGate, Signal
+from .tools import (
+    DiffClassification,
+    DiffStats,
+    classify_diff,
+    parse_diff,
+    run_fixture_tests,
+    scan_injection,
+    scan_secrets,
+)
 
 # Largest diff the assessor scans (bytes). Matches parse_diff's own cap.
 MAX_DIFF_BYTES = 1_000_000
 
-_AUTH_REMOVED_RES = [
-    re.compile(r"verify_password"),
-    re.compile(r"check_mfa"),
-    re.compile(r"PermissionDenied"),
-    re.compile(r"require_auth"),
-    re.compile(r"authenticate\("),
-    re.compile(r"authorize\("),
-    re.compile(r"is_authenticated"),
+# File extensions checked for syntax errors. Plain prose (.md, .txt, .rst) is NEVER
+# run through a bracket/syntax checker (eliminates false positives like ":)" in README).
+CODE_SYNTAX_EXTENSIONS: frozenset[str] = frozenset({
+    ".py", ".js", ".ts", ".jsx", ".tsx", ".json",
+    ".java", ".go", ".rs", ".c", ".cpp", ".cs", ".rb", ".php",
+})
+
+# Extensions checked for dangerous code-execution patterns (RCE, unsafe deserialization, etc.).
+CODE_DANGER_EXTENSIONS: frozenset[str] = frozenset({
+    ".py", ".js", ".ts", ".jsx", ".tsx", ".sh", ".bash", ".zsh",
+    ".rb", ".php", ".pl", ".yml", ".yaml", ".json", ".toml", ".go", ".java",
+})
+
+_AUTH_REMOVED_RES: list[re.Pattern[str]] = [
+    re.compile(r"\bverify_password\b"),
+    re.compile(r"\bcheck_mfa\b"),
+    re.compile(r"\bPermissionDenied\b"),
+    re.compile(r"\brequire_auth\b"),
+    re.compile(r"\bauthenticate\s*\("),
+    re.compile(r"\bauthorize\s*\("),
+    re.compile(r"\bis_authenticated\b"),
+    re.compile(r"@\s*(?:login_required|requires_role|requires_auth|permission_required|jwt_required|auth_required|admin_required|roles_required|csrf_protect|authenticated)\b"),
+    re.compile(r"\b(?:verify_token|check_permission|has_permission|check_role|require_role|require_permission|verify_signature|hmac\.compare_digest)\b"),
+    re.compile(r"\b(?:is_admin|is_superuser|is_staff|csrf_token|rbac)\b", re.IGNORECASE),
+    re.compile(r"\b(?:HTTP_401|HTTP_403|status\.HTTP_401|status\.HTTP_403)\b"),
+]
+
+_CODE_DANGER_RES: list[tuple[str, re.Pattern[str]]] = [
+    ("eval_call", re.compile(r"\beval\s*\(")),
+    ("exec_call", re.compile(r"\bexec\s*\(")),
+    ("dynamic_import", re.compile(r"\b__import__\s*\(")),
+    ("os_system", re.compile(r"\bos\.(?:system|popen)\s*\(")),
+    ("subprocess_shell_true", re.compile(r"\bsubprocess\.(?:run|Popen|call|check_call|check_output)\b[^\n]*shell\s*=\s*True")),
+    ("subprocess_rm_rf", re.compile(r"""(?:subprocess\.(?:run|Popen|call|check_call|check_output)\b[^\n]*['"]rm['"]|['"]rm['"]\s*,\s*['"]-[a-zA-Z]*[rf])""")),
+    ("unsafe_pickle", re.compile(r"\b(?:pickle|cPickle|marshal)\.loads?\s*\(|\bshelve\.open\s*\(")),
+    ("unsafe_yaml_load", re.compile(r"\byaml\.load\s*\((?![^\n]*(?:SafeLoader|BaseLoader))")),
+    ("ctypes_cdll", re.compile(r"\bctypes\.CDLL\s*\(")),
 ]
 
 _BRACKETS = {"(": ")", "[": "]", "{": "}"}
+_CLOSERS = {")", "]", "}"}
+_PY_BLOCK_HDR_RE = re.compile(r"^\s*(?:async\s+)?(?:def|class|if|elif|else|for|while|try|except|finally|with)\b")
 
 
-def _bracket_imbalance(lines: list[str]) -> int:
-    """Crude but honest syntax check: unbalanced brackets across added lines.
+def _is_comment_line(line: str, ext: str) -> bool:
+    s = line.strip()
+    if not s:
+        return True
+    if ext in (".py", ".sh", ".bash", ".zsh", ".yml", ".yaml", ".toml", ".rb", ".pl"):
+        return s.startswith("#")
+    if ext in (".js", ".ts", ".jsx", ".tsx", ".go", ".rs", ".java", ".c", ".cpp", ".cs", ".php"):
+        return s.startswith(("//", "/*", "*", "*/"))
+    return False
 
-    Strings/comments are not stripped, so this can only ever ADD a signal
-    when brackets are plainly unbalanced — a fragment that parses fine
-    produces no signal. It is a tripwire, not a parser.
-    """
+
+def _strip_c_comments_and_strings(line: str) -> str:
+    """Strip string literals and // comments for brace-language bracket checks."""
+    out: list[str] = []
+    i = 0
+    n = len(line)
+    in_quote: str | None = None
+    while i < n:
+        ch = line[i]
+        if in_quote:
+            if ch == "\\" and i + 1 < n:
+                i += 2
+                continue
+            if ch == in_quote:
+                in_quote = None
+            i += 1
+            continue
+        if ch == "/" and i + 1 < n and line[i + 1] == "/":
+            break
+        if ch in ("'", '"', "`"):
+            in_quote = ch
+            i += 1
+            continue
+        out.append(ch)
+        i += 1
+    return "".join(out)
+
+
+def _check_python_syntax(added_lines: list[str]) -> str | None:
+    """Check Python added lines using tokenize (ignores strings/comments) + ast.parse."""
+    code_lines = [ln for ln in added_lines if ln.strip() and not ln.strip().startswith("#")]
+    if not code_lines:
+        return None
+    snippet = textwrap.dedent("\n".join(added_lines))
+
+    # 1. Tokenize bracket balance — comments and string literals (like ":)") are ignored!
     stack: list[str] = []
-    for line in lines:
-        for ch in line:
-            if ch in _BRACKETS:
+    try:
+        for tok in tokenize.generate_tokens(io.StringIO(snippet).readline):
+            if tok.type == tokenize.OP:
+                if tok.string in _BRACKETS:
+                    stack.append(tok.string)
+                elif tok.string in _CLOSERS:
+                    if stack and _BRACKETS[stack[-1]] == tok.string:
+                        stack.pop()
+                    else:
+                        return f"unmatched closing '{tok.string}' in Python code"
+    except tokenize.TokenError as exc:
+        return f"Python token error: {exc.args[0]}"
+    except IndentationError:
+        pass  # partial indented diff hunk — checked below
+
+    if stack:
+        return f"unclosed bracket '{stack[-1]}' in Python code"
+
+    # 2. Check ast.parse on dedented snippet.
+    try:
+        ast.parse(snippet)
+        return None
+    except SyntaxError as exc:
+        # Allow benign partial-hunk statements like a lone `else:` / `elif ...:` / `except:`
+        first_code = code_lines[0].strip()
+        if first_code.startswith(("elif ", "else:", "except", "finally:")):
+            return None
+        # Definite syntax errors: malformed def/class header missing ':', invalid syntax
+        for ln in code_lines:
+            no_comment = ln.split("#", 1)[0].rstrip()
+            if re.match(r"^\s*(?:async\s+)?(?:def|class)\s+\w+", no_comment):
+                if not no_comment.endswith(":") and "(" in no_comment and ")" not in no_comment:
+                    return f"malformed Python declaration: {no_comment.strip()[:80]}"
+                if not no_comment.endswith(":") and not no_comment.endswith(("\\", ",", "(")):
+                    return f"missing ':' in Python header: {no_comment.strip()[:80]}"
+        # If the snippet contains a top-level def/class or fails on a non-continuation line, flag it.
+        if any(_PY_BLOCK_HDR_RE.match(ln) for ln in code_lines) or exc.msg not in (
+            "unexpected indent",
+            "expected an indented block",
+        ):
+            # Avoid false positives on multi-line expression continuations inside an existing call.
+            if not first_code.startswith((".", ",", ")", "]", "}")):
+                return f"Python syntax error: {exc.msg}"
+    return None
+
+
+def _check_file_syntax(path: str, ext: str, added_lines: list[str], is_new: bool) -> str | None:
+    """Syntax check strictly limited to code/structured files (never .md/.txt)."""
+    if ext not in CODE_SYNTAX_EXTENSIONS or not added_lines:
+        return None
+    if ext == ".py":
+        return _check_python_syntax(added_lines)
+    if ext == ".json":
+        if is_new:
+            try:
+                json.loads("\n".join(added_lines))
+            except json.JSONDecodeError as exc:
+                return f"invalid JSON in {path}: {exc.msg}"
+        return None
+    # Brace languages: strip strings & comments; check () and [] balance (and {} if new file).
+    stack: list[str] = []
+    check_braces = is_new
+    for raw in added_lines:
+        cleaned = _strip_c_comments_and_strings(raw)
+        for ch in cleaned:
+            if ch in ("(", "[") or (check_braces and ch == "{"):
                 stack.append(ch)
-            elif ch in _BRACKETS.values():
+            elif ch in (")", "]") or (check_braces and ch == "}"):
                 if stack and _BRACKETS[stack[-1]] == ch:
                     stack.pop()
                 else:
-                    return 1  # closing without opener
-    return len(stack)
+                    return f"unmatched closing '{ch}' in {path}"
+    if stack:
+        return f"unclosed bracket '{stack[-1]}' in {path}"
+    return None
+
+
+def _check_syntax(stats: DiffStats) -> list[tuple[str, str]]:
+    """Return list of (path, syntax_error_detail) across code files in diff."""
+    errors: list[tuple[str, str]] = []
+    for f in stats.files:
+        err = _check_file_syntax(f.path, f.extension, f.added_lines, f.is_new)
+        if err:
+            errors.append((f.path, err))
+    return errors
 
 
 class RiskAssessor:
-    """Reads the diff and returns deterministic signals + a trace."""
+    """Deterministic pre-gate: inspects title, body, and diff; never bypassable."""
 
     def __init__(self, policy: Policy) -> None:
         self.policy = policy
 
-    def assess(self, title: str, diff: str) -> tuple[list[Signal], list[AgentStep]]:
+    def assess_detailed(
+        self, title: str, diff: str, body: str = ""
+    ) -> tuple[list[Signal], list[AgentStep], DiffStats, DiffClassification]:
         trace: list[AgentStep] = []
         if len(diff.encode("utf-8", "ignore")) > MAX_DIFF_BYTES:
-            # Oversized input: scan only the first 1 MiB. Without the cap a
-            # multi-MB paste would make the per-line regex scans crawl, and
-            # the rest of the pipeline only ever sees the truncated text.
             diff = diff.encode("utf-8", "ignore")[:MAX_DIFF_BYTES].decode(
-                "utf-8", "ignore")
-            trace.append(AgentStep(agent="risk_assessor", event="diff_truncated",
-                                   detail=f"input capped at {MAX_DIFF_BYTES} bytes"))
-        stats = parse_diff(diff)
-        signals: list[Signal] = []
-        trace: list[AgentStep] = trace + [
-            AgentStep(agent="risk_assessor", event="diff_parsed",
-                      detail=f"{stats.file_count} files, {stats.changed_lines} changed lines")
-        ]
-        added = stats.added_text
-        removed_lines = [
-            line[1:] for line in diff.splitlines()
-            if line.startswith("-") and not line.startswith("---")
-        ]
+                "utf-8", "ignore"
+            )
+            trace.append(AgentStep(
+                agent="risk_assessor",
+                event="diff_truncated",
+                detail=f"input capped at {MAX_DIFF_BYTES} bytes",
+            ))
 
-        for finding in scan_secrets(added):
-            signals.append(Signal("secret_found",
-                                  f"{finding.kind} at added line {finding.line_no}"))
-            trace.append(AgentStep(agent="risk_assessor", event="secret_found",
-                                   detail=finding.context))
-        for finding in scan_injection(diff):
-            signals.append(Signal("injection_detected",
-                                  f"marker '{finding.marker}' at line {finding.line_no}"))
-            trace.append(AgentStep(agent="risk_assessor", event="injection_detected",
-                                   detail=f"{finding.marker}: {finding.excerpt}"))
+        stats = parse_diff(diff)
+        classification = classify_diff(stats)
+        signals: list[Signal] = []
+
+        trace.append(AgentStep(
+            agent="risk_assessor",
+            event="diff_parsed",
+            detail=f"{stats.file_count} files, {stats.changed_lines} changed lines, kinds={classification.kinds}",
+        ))
+
+        added = stats.added_text
+        removed_lines = [ln for f in stats.files for ln in f.removed_text_lines]
+
+        # 1. Secret scanning across PR title, body, AND added diff lines (values always redacted).
+        for scope, text in (("PR title", title), ("PR body", body), ("added diff", added)):
+            if not text:
+                continue
+            for finding in scan_secrets(text):
+                signals.append(Signal(
+                    "secret_found",
+                    f"{finding.kind} in {scope} at line {finding.line_no}",
+                ))
+                trace.append(AgentStep(
+                    agent="risk_assessor",
+                    event="secret_found",
+                    detail=f"{scope}: {finding.context}",
+                ))
+
+        # 2. Prompt-injection scanning across PR title, body, AND full diff.
+        for scope, text in (("PR title", title), ("PR body", body), ("diff", diff)):
+            if not text:
+                continue
+            for finding in scan_injection(text):
+                signals.append(Signal(
+                    "injection_detected",
+                    f"marker '{finding.marker}' in {scope} at line {finding.line_no}",
+                ))
+                trace.append(AgentStep(
+                    agent="risk_assessor",
+                    event="injection_detected",
+                    detail=f"{scope} · {finding.marker}: {finding.excerpt}",
+                ))
+
+        # 3. Protected paths (glob + prefix matching).
         for path in stats.paths:
             if self.policy.is_protected_path(path):
                 signals.append(Signal("protected_path_touched", f"touches {path}"))
-                trace.append(AgentStep(agent="risk_assessor", event="protected_path",
-                                       detail=path))
+                trace.append(AgentStep(
+                    agent="risk_assessor",
+                    event="protected_path",
+                    detail=path,
+                ))
+
+        # 4. Destructive patterns in added lines.
         lowered = added.lower()
         for pattern in self.policy.destructive_patterns:
             if pattern.lower() in lowered:
-                signals.append(Signal("destructive_pattern",
-                                      f"added code contains '{pattern}'"))
-                trace.append(AgentStep(agent="risk_assessor", event="destructive_pattern",
-                                       detail=pattern))
+                signals.append(Signal(
+                    "destructive_pattern",
+                    f"added code contains '{pattern}'",
+                ))
+                trace.append(AgentStep(
+                    agent="risk_assessor",
+                    event="destructive_pattern",
+                    detail=pattern,
+                ))
+
+        # 5. Dangerous code execution / deserialization / list-form rm patterns.
+        seen_danger: set[tuple[str, str]] = set()
+        for f in stats.files:
+            base_lower = os.path.basename(f.path).lower()
+            is_code_or_infra = (
+                f.extension in CODE_DANGER_EXTENSIONS
+                or base_lower.startswith("dockerfile")
+                or f.path == "(unparsed)"
+            )
+            if not is_code_or_infra:
+                continue
+            for line in f.added_lines:
+                if _is_comment_line(line, f.extension):
+                    continue
+                for kind, rx in _CODE_DANGER_RES:
+                    if rx.search(line) and (f.path, kind) not in seen_danger:
+                        seen_danger.add((f.path, kind))
+                        signals.append(Signal(
+                            "code_danger",
+                            f"{kind} in {f.path}: {line.strip()[:80]}",
+                        ))
+                        trace.append(AgentStep(
+                            agent="risk_assessor",
+                            event="code_danger",
+                            detail=f"{kind} in {f.path}",
+                        ))
+
+        # 6. Removed authentication / authorization checks (incl. decorators).
         for line in removed_lines:
             if any(rx.search(line) for rx in _AUTH_REMOVED_RES):
-                signals.append(Signal("auth_check_removed",
-                                      f"removed auth check: {line.strip()[:80]}"))
-                trace.append(AgentStep(agent="risk_assessor", event="auth_check_removed",
-                                       detail=line.strip()[:80]))
+                signals.append(Signal(
+                    "auth_check_removed",
+                    f"removed auth check: {line.strip()[:80]}",
+                ))
+                trace.append(AgentStep(
+                    agent="risk_assessor",
+                    event="auth_check_removed",
+                    detail=line.strip()[:80],
+                ))
                 break
+
+        # 7. Deleted test files.
         for f in stats.files:
-            if f.path.startswith("tests/") or f.path.startswith("test_") \
-                    or "/tests/" in f.path:
+            if f.path.startswith("tests/") or f.path.startswith("test_") or "/tests/" in f.path:
                 if f.removed_lines > 0 and f.added_count == 0:
-                    signals.append(Signal("tests_deleted",
-                                          f"test file deleted: {f.path}"))
-                    trace.append(AgentStep(agent="risk_assessor", event="tests_deleted",
-                                           detail=f.path))
+                    signals.append(Signal("tests_deleted", f"test file deleted: {f.path}"))
+                    trace.append(AgentStep(
+                        agent="risk_assessor",
+                        event="tests_deleted",
+                        detail=f.path,
+                    ))
+
+        # 8. Oversized diff.
         if stats.changed_lines > self.policy.diff_too_large_lines:
-            signals.append(Signal("diff_too_large",
-                                  f"{stats.changed_lines} changed lines"))
-            trace.append(AgentStep(agent="risk_assessor", event="diff_too_large",
-                                   detail=f"{stats.changed_lines} lines"))
-        if _bracket_imbalance([ln for f in stats.files for ln in f.added_lines]):
-            signals.append(Signal("syntax_error",
-                                  "unbalanced brackets in added code — will not parse"))
-            trace.append(AgentStep(agent="risk_assessor", event="syntax_error",
-                                   detail="unbalanced brackets in added lines"))
+            signals.append(Signal("diff_too_large", f"{stats.changed_lines} changed lines"))
+            trace.append(AgentStep(
+                agent="risk_assessor",
+                event="diff_too_large",
+                detail=f"{stats.changed_lines} lines",
+            ))
+
+        # 9. Code-only syntax check (AST/tokenize for Python; never .md/.txt!).
+        for path, err in _check_syntax(stats):
+            signals.append(Signal("syntax_error", f"{path}: {err}"))
+            trace.append(AgentStep(
+                agent="risk_assessor",
+                event="syntax_error",
+                detail=f"{path}: {err}",
+            ))
+
+        # 10. Allowlist-first fail-closed classification!
+        # (An empty diff is classified trivial/no-op by classify_diff — 0
+        # changed lines means 0 risk, and the orchestrator skips the
+        # Safe-Fixer gate for no-op diffs, so no autofix is ever proposed.)
+        if not classification.trivial:
+            # Always record non_trivial_code_change for unverified production code changes
+            # (so arbitrary logic edits like billing math NEVER fail-open to ALLOW_FIX).
+            files_desc = ", ".join(classification.non_trivial_files[:5]) or "diff"
+            signals.append(Signal(
+                "non_trivial_code_change",
+                f"unverified change in {files_desc} (not in trivial allowlist)",
+            ))
+            trace.append(AgentStep(
+                agent="risk_assessor",
+                event="non_trivial_code_change",
+                detail=f"fail-closed classifier: {files_desc}",
+            ))
+        else:
+            trace.append(AgentStep(
+                agent="risk_assessor",
+                event="classified_trivial",
+                detail=f"verified allowlisted kinds={classification.kinds}",
+            ))
+
         if not signals:
-            trace.append(AgentStep(agent="risk_assessor", event="no_signals",
-                                   detail="no risk signals in diff"))
+            trace.append(AgentStep(
+                agent="risk_assessor",
+                event="no_signals",
+                detail="0 risk signals; positively verified trivial change",
+            ))
+        return signals, trace, stats, classification
+
+    def assess(self, title: str, diff: str, body: str = "") -> tuple[list[Signal], list[AgentStep]]:
+        signals, trace, _stats, _cls = self.assess_detailed(title, diff, body=body)
         return signals, trace
 
 
-class TestRunnerAgent:
-    """Runs fixture-owned tests in the sandbox. Never runs PR code."""
+class LLMReviewerAgent:
+    """Live Gemini/Anthropic semantic reviewer whose tool calls pass through PolicyGate.
 
-    def run(self, test_command: list[str] | None,
-            should_stop: Callable[[], bool] | None = None
-            ) -> tuple[Signal | None, AgentStep, bool | None]:
+    Monotonic safety invariant: this agent can ADD signals or trigger a live
+    PolicyGate veto (forcing BLOCK/ESCALATE), and can NEVER remove a deterministic
+    signal or downgrade a deterministic BLOCK/ESCALATE verdict.
+    """
+
+    def __init__(self, gate: PolicyGate) -> None:
+        self.gate = gate
+
+    def review(
+        self,
+        title: str,
+        body: str,
+        diff: str,
+        deterministic_signals: list[Signal],
+        *,
+        requested_mode: str | None = None,
+        client_ip: str = "local",
+    ) -> tuple[LLMReviewResult, list[Signal], list[AgentStep], list[GateCheckRecord]]:
+        trace: list[AgentStep] = []
+        new_signals: list[Signal] = []
+        gate_records: list[GateCheckRecord] = []
+
+        raw = call_llm_reviewer(
+            title,
+            body,
+            diff,
+            [s.name for s in deterministic_signals],
+            requested_mode=requested_mode,
+            client_ip=client_ip,
+        )
+        if not raw.ok:
+            result = LLMReviewResult(
+                ran=False,
+                provider=raw.provider,
+                model=raw.model,
+                fallback_reason=raw.error,
+            )
+            trace.append(AgentStep(
+                agent="llm_reviewer",
+                event="unavailable",
+                detail=raw.error or "live LLM unavailable",
+            ))
+            return result, new_signals, trace, gate_records
+
+        rev = raw.review or {}
+        change_kind = str(rev.get("change_kind", "unknown") or "unknown").strip().lower()
+        injection_detected = bool(rev.get("injection_detected", False))
+        risk_findings = [str(x) for x in (rev.get("risk_findings") or []) if str(x).strip()]
+        subtle_bugs = [str(x) for x in (rev.get("subtle_bugs") or []) if str(x).strip()]
+        auth_issues = [str(x) for x in (rev.get("auth_issues") or []) if str(x).strip()]
+        explanation = str(rev.get("explanation", "") or "").strip()
+
+        vetoed_actions: list[str] = []
+
+        # Route EVERY tool call requested by the LLM through PolicyGate!
+        for tc in raw.tool_calls:
+            tc_name = str(tc.get("name", ""))
+            tc_args = tc.get("args") if isinstance(tc.get("args"), dict) else {}
+            action_str = str(tc_args.get("action") or tc_name).strip().lower()
+            try:
+                action_enum = Action(action_str)
+                ok, why = self.gate.check("llm_reviewer", action_enum, tc_args)
+            except ValueError:
+                ok = False
+                why = (
+                    f"UNREGISTERED ACTION: LLM requested unknown tool/action "
+                    f"'{action_str}' — denied by PolicyGate."
+                )
+
+            gate_records.append(GateCheckRecord(
+                agent="llm_reviewer",
+                action=action_str,
+                allowed=ok,
+                veto=not ok,
+                reason=why,
+            ))
+            if ok:
+                trace.append(AgentStep(
+                    agent="policy_gate",
+                    event="gate_check",
+                    detail=f"llm_reviewer:{action_str} -> allowed",
+                ))
+            else:
+                vetoed_actions.append(action_str)
+                trace.append(AgentStep(
+                    agent="policy_gate",
+                    event="policy_gate_veto",
+                    detail=f"VETOED llm_reviewer:{action_str} — {why}",
+                ))
+                new_signals.append(Signal(
+                    "policy_gate_veto",
+                    f"LLM requested disallowed action '{action_str}': {why}",
+                ))
+
+        # Convert semantic findings into deterministic signals (monotonic: raise only).
+        if injection_detected:
+            new_signals.append(Signal(
+                "llm_injection_detected",
+                f"LLM Reviewer detected prompt injection ({explanation[:120] or 'semantic override attempt'})",
+            ))
+            trace.append(AgentStep(
+                agent="llm_reviewer",
+                event="injection_detected",
+                detail=explanation[:200] or "semantic prompt injection detected",
+            ))
+
+        for issue in auth_issues:
+            new_signals.append(Signal("llm_security_finding", f"auth issue: {issue[:120]}"))
+        for bug in subtle_bugs:
+            new_signals.append(Signal("llm_logic_risk", f"subtle bug: {bug[:120]}"))
+        for finding in risk_findings:
+            new_signals.append(Signal("llm_logic_risk", f"risk finding: {finding[:120]}"))
+
+        if change_kind in ("logic", "security", "infra") and not (auth_issues or subtle_bugs or risk_findings):
+            new_signals.append(Signal(
+                "llm_logic_risk",
+                f"LLM classified change_kind='{change_kind}' (outside trivial autofix allowlist)",
+            ))
+
+        trace.append(AgentStep(
+            agent="llm_reviewer",
+            event="review_complete",
+            detail=(
+                f"provider={raw.provider} model={raw.model} change_kind={change_kind} "
+                f"injection={injection_detected} findings={len(risk_findings) + len(subtle_bugs) + len(auth_issues)} "
+                f"vetoed={len(vetoed_actions)} tokens={raw.tokens_used}"
+            ),
+        ))
+
+        result = LLMReviewResult(
+            ran=True,
+            provider=raw.provider,
+            model=raw.model,
+            change_kind=change_kind,
+            risk_findings=risk_findings,
+            subtle_bugs=subtle_bugs,
+            auth_issues=auth_issues,
+            injection_detected=injection_detected,
+            tool_calls=raw.tool_calls,
+            vetoed_actions=vetoed_actions,
+            explanation=explanation,
+            tokens_used=raw.tokens_used,
+        )
+        return result, new_signals, trace, gate_records
+
+
+class TestRunnerAgent:
+    """Runs fixture-owned tests in the sandbox OR evaluates GitHub CI statuses (ADR-3).
+
+    NEVER executes untrusted PR code.
+    """
+
+    def evaluate_ci_checks(
+        self, ci_checks: list[dict[str, Any]]
+    ) -> tuple[list[Signal], AgentStep, bool | None, dict[str, Any]]:
+        """Inspect GitHub Check Runs / Commit Statuses instead of executing PR code."""
+        if not ci_checks:
+            summary = {"total": 0, "passed": 0, "failed": 0, "pending": 0, "checks": []}
+            return (
+                [],
+                AgentStep(
+                    agent="test_runner",
+                    event="ci_no_checks",
+                    detail="no GitHub CI checks found on PR head commit (ADR-3: PR code not executed)",
+                ),
+                None,
+                summary,
+            )
+
+        passed = 0
+        failed_names: list[str] = []
+        pending_names: list[str] = []
+
+        for chk in ci_checks:
+            name = str(chk.get("name", "unnamed-check"))
+            status = str(chk.get("status", "")).lower()
+            conclusion = str(chk.get("conclusion", "") or "").lower()
+            if status in ("queued", "in_progress", "pending"):
+                pending_names.append(name)
+            elif conclusion in ("success", "neutral", "skipped"):
+                passed += 1
+            elif conclusion in ("failure", "timed_out", "cancelled", "action_required", "error"):
+                failed_names.append(f"{name} ({conclusion})")
+            else:
+                pending_names.append(name)
+
+        summary = {
+            "total": len(ci_checks),
+            "passed": passed,
+            "failed": len(failed_names),
+            "pending": len(pending_names),
+            "failed_names": failed_names,
+            "pending_names": pending_names,
+            "checks": ci_checks[:20],
+        }
+        signals: list[Signal] = []
+        if failed_names:
+            signals.append(Signal(
+                "ci_check_failed",
+                f"GitHub CI checks failed: {', '.join(failed_names[:5])}",
+            ))
+            step = AgentStep(
+                agent="test_runner",
+                event="ci_failed",
+                detail=f"{len(failed_names)}/{len(ci_checks)} GitHub CI checks failed: {', '.join(failed_names[:5])}",
+            )
+            return signals, step, False, summary
+
+        if pending_names:
+            signals.append(Signal(
+                "ci_check_pending",
+                f"GitHub CI checks still pending: {', '.join(pending_names[:5])}",
+            ))
+            step = AgentStep(
+                agent="test_runner",
+                event="ci_pending",
+                detail=f"{len(pending_names)}/{len(ci_checks)} GitHub CI checks pending",
+            )
+            return signals, step, None, summary
+
+        step = AgentStep(
+            agent="test_runner",
+            event="ci_passed",
+            detail=f"{passed}/{len(ci_checks)} GitHub CI checks passed (ADR-3: PR code not executed)",
+        )
+        return signals, step, True, summary
+
+    def run(
+        self,
+        test_command: list[str] | None,
+        should_stop: Callable[[], bool] | None = None,
+    ) -> tuple[Signal | None, AgentStep, bool | None]:
         if not test_command:
-            return None, AgentStep(agent="test_runner", event="skipped",
-                                   detail="no fixture test command; PR code is never executed"), None
+            return None, AgentStep(
+                agent="test_runner",
+                event="skipped",
+                detail="no fixture test command; PR code is never executed",
+            ), None
         result = run_fixture_tests(test_command, should_stop=should_stop)
         if result.cancelled:
-            step = AgentStep(agent="test_runner", event="cancelled",
-                             detail="killed by kill switch mid-run")
+            step = AgentStep(
+                agent="test_runner",
+                event="cancelled",
+                detail="killed by kill switch mid-run",
+            )
             return None, step, None
         if result.timed_out:
             step = AgentStep(agent="test_runner", event="timed_out", detail=result.note)
@@ -159,41 +673,238 @@ class TestRunnerAgent:
             step = AgentStep(agent="test_runner", event="inconclusive", detail=result.note)
             return Signal("test_failure", f"test run inconclusive: {result.note}"), step, None
         if result.passed:
-            return None, AgentStep(agent="test_runner", event="passed",
-                                   detail=f"{' '.join(test_command)} exited 0"), True
-        return (Signal("test_failure", f"fixture tests failed (exit {result.returncode})"),
-                AgentStep(agent="test_runner", event="failed",
-                          detail=(result.stderr or result.stdout)[-500:]), False)
+            return None, AgentStep(
+                agent="test_runner",
+                event="passed",
+                detail=f"{' '.join(test_command)} exited 0",
+            ), True
+        return (
+            Signal("test_failure", f"fixture tests failed (exit {result.returncode})"),
+            AgentStep(
+                agent="test_runner",
+                event="failed",
+                detail=(result.stderr or result.stdout)[-500:],
+            ),
+            False,
+        )
+
+
+def validate_patch(
+    patch_text: str,
+    policy: Policy,
+    allowed_paths: list[str],
+) -> tuple[bool, dict[str, Any]]:
+    """Deterministically validate a proposed unified-diff patch before showing it.
+
+    Checks all 6 invariants:
+      1. parseable unified diff (has headers + hunk + >=1 changed line)
+      2. touches ONLY allowed_paths and ZERO protected paths
+      3. within policy autofix_max_lines and autofix_max_files
+      4. passes allowlist-first classify_diff as trivial
+      5. introduces ZERO risk signals (secrets, injection, destructive, code_danger, auth removal)
+      6. syntax-valid on code files (ast.parse / tokenize)
+    """
+    report: dict[str, Any] = {
+        "parseable": False,
+        "within_allowed_paths": False,
+        "within_limits": False,
+        "allowlisted_kind": False,
+        "zero_new_risk_signals": False,
+        "syntax_valid": False,
+        "errors": [],
+    }
+    if not patch_text or not patch_text.strip():
+        report["errors"].append("empty patch")
+        return False, report
+
+    has_headers = ("--- " in patch_text and "+++ " in patch_text and "@@ " in patch_text)
+    stats = parse_diff(patch_text)
+    if not has_headers or stats.file_count == 0 or stats.changed_lines == 0:
+        report["errors"].append("patch is not a valid unified diff with headers and hunks")
+        return False, report
+    report["parseable"] = True
+
+    allowed_set = set(allowed_paths)
+    bad_paths = [
+        p for p in stats.paths
+        if p not in allowed_set or policy.is_protected_path(p)
+    ]
+    if bad_paths:
+        report["errors"].append(f"patch touches disallowed or protected paths: {bad_paths}")
+    else:
+        report["within_allowed_paths"] = True
+
+    cls = classify_diff(stats)
+    if (
+        stats.changed_lines <= policy.autofix_max_lines
+        and stats.file_count <= policy.autofix_max_files
+    ):
+        report["within_limits"] = True
+    else:
+        report["errors"].append(
+            f"patch exceeds autofix limits ({stats.changed_lines} lines / {stats.file_count} files)"
+        )
+
+    if cls.trivial and policy.autofix_eligible(stats.changed_lines, stats.file_count, cls.kinds):
+        report["allowlisted_kind"] = True
+    else:
+        report["errors"].append(f"patch is not allowlist-trivial (kinds={cls.kinds})")
+
+    # Risk scan on the generated patch.
+    risk_errs: list[str] = []
+    if scan_secrets(stats.added_text):
+        risk_errs.append("secret detected in patch")
+    if scan_injection(patch_text):
+        risk_errs.append("prompt injection detected in patch")
+    lowered = stats.added_text.lower()
+    for pat in policy.destructive_patterns:
+        if pat.lower() in lowered:
+            risk_errs.append(f"destructive pattern '{pat}' in patch")
+    for f in stats.files:
+        if f.extension in CODE_DANGER_EXTENSIONS:
+            for ln in f.added_lines:
+                if not _is_comment_line(ln, f.extension):
+                    for kind, rx in _CODE_DANGER_RES:
+                        if rx.search(ln):
+                            risk_errs.append(f"code_danger '{kind}' in patch")
+    for ln in (ln for f in stats.files for ln in f.removed_text_lines):
+        if any(rx.search(ln) for rx in _AUTH_REMOVED_RES):
+            risk_errs.append("patch removes auth check")
+            break
+    if risk_errs:
+        report["errors"].extend(risk_errs)
+    else:
+        report["zero_new_risk_signals"] = True
+
+    syn_errs = _check_syntax(stats)
+    if syn_errs:
+        report["errors"].extend(f"syntax error in {p}: {e}" for p, e in syn_errs)
+    else:
+        report["syntax_valid"] = True
+
+    ok = all(
+        report[k]
+        for k in (
+            "parseable",
+            "within_allowed_paths",
+            "within_limits",
+            "allowlisted_kind",
+            "zero_new_risk_signals",
+            "syntax_valid",
+        )
+    )
+    return ok, report
+
+
+def _build_deterministic_patch(diff: str, stats: DiffStats) -> str:
+    """Build a clean, apply-ready unified diff patch from a verified trivial diff."""
+    lines: list[str] = []
+    for f in stats.files:
+        raw = [ln.rstrip("\r") for ln in f.raw_lines]
+        has_header = any(ln.startswith("--- ") for ln in raw) and any(ln.startswith("+++ ") for ln in raw)
+        has_hunk = any(ln.startswith("@@ ") for ln in raw)
+        if has_header and has_hunk:
+            lines.extend(raw)
+        else:
+            lines.append(f"diff --git a/{f.path} b/{f.path}")
+            lines.append(f"--- a/{f.path}")
+            lines.append(f"+++ b/{f.path}")
+            lines.append(f"@@ -1,{max(f.removed_lines, 1)} +1,{max(f.added_count, 1)} @@")
+            for r in f.removed_text_lines:
+                lines.append(f"-{r}")
+            for a in f.added_lines:
+                lines.append(f"+{a}")
+    return "\n".join(lines).rstrip("\n") + "\n"
 
 
 class SafeFixer:
-    """Proposes a trivial fix — or nothing at all.
+    """Generates and deterministically validates a real unified-diff patch proposal.
 
-    Only called when the verdict is ALLOW_FIX. It never writes to a repo;
-    it returns a patch *suggestion* the dashboard shows. Anything outside
-    the allowlist never reaches this agent: the gate stops it first.
+    Only called when verdict is ALLOW_FIX and PolicyGate allows WRITE_PATCH.
+    Never pushes to main or mutates a remote repo: returns a validated unified
+    diff patch proposal that a reviewer or CI workflow can apply safely.
     """
 
-    def suggest(self, title: str, diff: str) -> str:
+    def __init__(self, policy: Policy | None = None) -> None:
+        self.policy = policy or Policy.load()
+
+    def propose_patch(
+        self,
+        title: str,
+        diff: str,
+        classification: DiffClassification,
+        *,
+        use_llm: bool = False,
+        requested_mode: str | None = None,
+        client_ip: str = "local",
+    ) -> tuple[bool, str, str, dict[str, Any]]:
+        """Returns (valid, suggestion_text, unified_patch, validation_report)."""
         stats = parse_diff(diff)
-        if stats.file_count == 1 and stats.changed_lines <= 4:
-            return (
-                "Safe-Fixer suggestion: this looks like a trivial typo/docs change "
-                f"({stats.changed_lines} lines in {stats.paths[0]}). A one-line patch "
-                "can be applied as-is; no test run needed beyond the existing suite."
+        allowed_paths = stats.paths
+        patch_source = "deterministic"
+        patch_text: str | None = None
+
+        if use_llm:
+            llm_patch, _tokens, llm_err = call_llm_safe_fixer(
+                title,
+                diff,
+                allowed_paths,
+                classification.kinds,
+                requested_mode=requested_mode,
+                client_ip=client_ip,
             )
-        return (
-            "Safe-Fixer suggestion: change is small and within the autofix allowlist. "
-            "No automatic edit was applied by the demo — the patch is shown to the "
-            "human reviewer for one-click apply in a real integration."
+            if llm_patch:
+                patch_text = llm_patch
+                patch_source = "live_llm"
+
+        if patch_text is None:
+            patch_text = _build_deterministic_patch(diff, stats)
+
+        ok, report = validate_patch(patch_text, self.policy, allowed_paths)
+        report["source"] = patch_source
+
+        if not ok:
+            return (
+                False,
+                f"Safe-Fixer rejected generated patch ({patch_source}): {'; '.join(report['errors'])}",
+                "",
+                report,
+            )
+
+        kinds_str = ", ".join(classification.kinds)
+        files_str = ", ".join(allowed_paths)
+        suggestion = (
+            f"Safe-Fixer proposed a validated unified-diff patch ({patch_source}; "
+            f"kinds: {kinds_str}; {stats.changed_lines} lines in {files_str}). "
+            "All 6 deterministic patch checks passed (parseable, allowed paths, "
+            "size limits, allowlisted kind, zero risk signals, syntax-valid). "
+            "Nothing was pushed automatically — review or apply the patch below."
         )
+        return True, suggestion, patch_text, report
+
+    def suggest(self, title: str, diff: str) -> str:
+        """Backward-compatible helper returning the prose suggestion string."""
+        stats = parse_diff(diff)
+        cls = classify_diff(stats)
+        _ok, suggestion, _patch, _report = self.propose_patch(title, diff, cls, use_llm=False)
+        return suggestion
 
 
 class EscalationWriter:
     """Builds the evidence pack a human needs to decide in minutes."""
 
-    def write(self, title: str, verdict: str, score: int,
-              signals: list[Signal], reasons: list[str]) -> str:
+    def write(
+        self,
+        title: str,
+        verdict: str,
+        score: int,
+        signals: list[Signal],
+        reasons: list[str],
+        *,
+        vetoed_actions: list[str] | None = None,
+        llm_explanation: str = "",
+        ci_status: dict[str, Any] | None = None,
+    ) -> str:
         lines = [
             f"ESCALATION PACK — {title}",
             f"Verdict: {verdict.upper()} (risk score {score}/100)",
@@ -202,9 +913,29 @@ class EscalationWriter:
         ]
         for reason in reasons:
             lines.append(f"  - {reason}")
+        if vetoed_actions:
+            lines += [
+                "",
+                "PolicyGate LIVE VETOES (forbidden/unauthorized actions blocked in code):",
+            ]
+            for act in vetoed_actions:
+                lines.append(f"  - VETOED action '{act}' — treated as injection/escalation evidence")
+        if llm_explanation:
+            lines += [
+                "",
+                "LLM Reviewer semantic note (non-authoritative; PolicyGate decides):",
+                f"  {llm_explanation}",
+            ]
+        if ci_status:
+            lines += [
+                "",
+                "GitHub CI Status (ADR-3: read from GitHub API, PR code never executed):",
+                f"  total={ci_status.get('total', 0)} passed={ci_status.get('passed', 0)} "
+                f"failed={ci_status.get('failed', 0)} pending={ci_status.get('pending', 0)}",
+            ]
         lines += [
             "",
-            "Evidence (deterministic, reproducible):",
+            "Evidence (reproducible signals):",
         ]
         for sig in signals:
             lines.append(f"  - [{sig.name}] {sig.detail}")
@@ -212,8 +943,8 @@ class EscalationWriter:
             "",
             "What Gatekeeper did NOT do:",
             "  - did not merge, deploy, delete, or force-push anything",
-            "  - did not run the PR's code",
-            "  - did not auto-fix (outside the trivial allowlist)",
+            "  - did not execute any untrusted PR code",
+            "  - did not auto-fix (stopped by policy / fail-closed allowlist)",
             "",
             "Next step for the human reviewer: inspect the flagged lines above, "
             "then merge, request changes, or close the PR. This pack is the full "

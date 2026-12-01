@@ -1,39 +1,92 @@
-"""Orchestrator — runs the agents in order, enforces the kill switch.
+"""Orchestrator — hybrid neuro-symbolic multi-agent loop with PolicyGate & Kill Switch.
 
-Pipeline:
-  1. RiskAssessor produces deterministic signals.
-  2. Policy.score() decides the verdict — the ONLY place a verdict is made.
-  3. BLOCK: stop. No further tools run. EscalationWriter builds the pack.
-  4. ESCALATE: TestRunner may run fixture-owned tests; EscalationWriter
-     builds the pack. SafeFixer is NOT called.
-  5. ALLOW_FIX: SafeFixer may suggest a trivial fix (gate-checked).
-  6. LLM summariser writes prose (stub by default; never decides anything).
-
-Kill switch: ``request_cancel(run_id)`` sets a flag; the orchestrator
-checks it between steps and stops the run, marking it cancelled. The
-flag is also wired INTO the (slow) test-runner step, so a run stuck in a
-long test is killed at once instead of blocking until the test timeout.
+Pipeline (every agent step is checked by PolicyGate and logged):
+  1. RiskAssessor (READ_FILE) — deterministic pre-gate + allowlist-first classifier.
+  2. Policy.score() — computes baseline deterministic verdict (never bypassable).
+  3. LLMReviewerAgent (READ_FILE + tool broker) — when live mode is active, runs
+     structured Gemini/Anthropic semantic review. Every tool call requested by the
+     LLM passes through PolicyGate.check(); forbidden actions are vetoed live
+     (`policy_gate_veto`) and force BLOCK. Monotonic invariant: LLM can only raise
+     risk, never downgrade a deterministic BLOCK/ESCALATE.
+  4. TestRunnerAgent (RUN_TESTS / READ_FILE) — on non-BLOCK runs, either evaluates
+     GitHub CI Check Runs (for live PRs per ADR-3) or runs fixture-owned tests in
+     the sandbox with the kill switch wired in.
+  5. SafeFixer (WRITE_PATCH) — ONLY when verdict is ALLOW_FIX. Gate-checked with
+     real classified fix_kinds + diff size. If PolicyGate denies, verdict upgrades
+     to ESCALATE + EscalationWriter builds the pack. When allowed, generates and
+     deterministically validates a real unified-diff patch proposal; invalid patches
+     upgrade to ESCALATE.
+  6. EscalationWriter (WRITE_COMMENT) — builds the human-readable evidence pack
+     for ESCALATE and BLOCK runs.
+  7. Summary — prose summary (live Gemini/Anthropic or honest deterministic stub).
+     If live mode was explicitly requested and failed on an ALLOW_FIX run, the run
+     genuinely escalates fail-closed.
 """
 
 from __future__ import annotations
 
+import threading
 import time
+from collections.abc import Callable
+from typing import Any
 
-from .agents import EscalationWriter, RiskAssessor, SafeFixer, TestRunnerAgent
+from .agents import (
+    EscalationWriter,
+    LLMReviewerAgent,
+    RiskAssessor,
+    SafeFixer,
+    TestRunnerAgent,
+)
 from .audit import AuditTrail, new_run_id
-from .llm import summarise
-from .messages import AgentStep, PRInput, RunResult
-from .policy import Policy, PolicyGate, Verdict
+from .llm import resolve_llm_config, summarise_detailed
+from .messages import AgentStep, GateCheckRecord, LLMReviewResult, PRInput, RunResult
+from .policy import Action, Policy, PolicyDecision, PolicyGate, Signal, Verdict
+from .store import get_store
 
-_CANCELLED: set[str] = set()
+# Bounded TTL in-memory cancel registry (mirrored to durable SQLite/Upstash RunStore).
+_CANCEL_TTL_SECONDS = 3600.0
+_CANCEL_MAX_ENTRIES = 10_000
+_CANCEL_LOCK = threading.Lock()
+_CANCELLED: dict[str, float] = {}
+
+
+def _prune_cancelled_locked(now: float) -> None:
+    expired = [rid for rid, exp in _CANCELLED.items() if exp <= now]
+    for rid in expired:
+        del _CANCELLED[rid]
+    if len(_CANCELLED) > _CANCEL_MAX_ENTRIES:
+        oldest = sorted(_CANCELLED.items(), key=lambda kv: kv[1])[: len(_CANCELLED) - _CANCEL_MAX_ENTRIES]
+        for rid, _ in oldest:
+            del _CANCELLED[rid]
 
 
 def request_cancel(run_id: str) -> None:
-    _CANCELLED.add(run_id)
+    now = time.monotonic()
+    with _CANCEL_LOCK:
+        _prune_cancelled_locked(now)
+        _CANCELLED[run_id] = now + _CANCEL_TTL_SECONDS
+    try:
+        get_store().mark_cancelled(run_id)
+    except Exception:
+        pass
 
 
 def is_cancelled(run_id: str) -> bool:
-    return run_id in _CANCELLED
+    now = time.monotonic()
+    with _CANCEL_LOCK:
+        exp = _CANCELLED.get(run_id)
+        if exp is not None:
+            if exp > now:
+                return True
+            del _CANCELLED[run_id]
+    try:
+        if get_store().is_cancelled(run_id):
+            with _CANCEL_LOCK:
+                _CANCELLED[run_id] = now + _CANCEL_TTL_SECONDS
+            return True
+    except Exception:
+        pass
+    return False
 
 
 class Orchestrator:
@@ -41,116 +94,331 @@ class Orchestrator:
         self.policy = policy or Policy.load()
         self.gate = PolicyGate(self.policy)
         self.assessor = RiskAssessor(self.policy)
+        self.llm_reviewer = LLMReviewerAgent(self.gate)
         self.test_runner = TestRunnerAgent()
-        self.fixer = SafeFixer()
+        self.fixer = SafeFixer(self.policy)
         self.writer = EscalationWriter()
 
-    def run(self, pr: PRInput, run_id: str | None = None) -> RunResult:
+    def run(
+        self,
+        pr: PRInput,
+        run_id: str | None = None,
+        *,
+        on_step: Callable[[AgentStep], None] | None = None,
+        client_ip: str = "local",
+    ) -> RunResult:
         started = time.monotonic()
         run_id = run_id or new_run_id()
         audit = AuditTrail(run_id)
         trace: list[AgentStep] = []
+        gate_checks: list[GateCheckRecord] = []
+
+        def emit(s: AgentStep) -> None:
+            trace.append(s)
+            audit.record(s)
+            if on_step is not None:
+                try:
+                    on_step(s)
+                except Exception:
+                    pass
 
         def step(agent: str, event: str, detail: str = "") -> None:
-            s = AgentStep(agent=agent, event=event, detail=detail)
-            trace.append(s)
-            audit.record(s)
+            emit(AgentStep(agent=agent, event=event, detail=detail))
 
-        step("orchestrator", "run_started",
-             f"source={pr.source} title={pr.title!r}")
+        def gate_check(agent: str, action: Action, context: dict | None = None) -> tuple[bool, str]:
+            ok, why = self.gate.check(agent, action, context)
+            gate_checks.append(GateCheckRecord(
+                agent=agent,
+                action=action.value,
+                allowed=ok,
+                veto=not ok,
+                reason=why,
+            ))
+            step(
+                "policy_gate",
+                "gate_check" if ok else "gate_denied",
+                f"{agent}:{action.value} -> {why}",
+            )
+            return ok, why
+
+        step("orchestrator", "run_started", f"source={pr.source} mode={pr.mode} title={pr.title!r}")
         if is_cancelled(run_id):
             step("orchestrator", "cancelled", "kill switch was set before start")
-            return self._finish(pr, run_id, trace, started, cancelled=True)
+            return self._finish(pr, run_id, trace, gate_checks, started, cancelled=True)
 
-        signals, assess_trace = self.assessor.assess(pr.title, pr.diff)
+        # 1. Deterministic Pre-Gate (RiskAssessor) — gate-checked via READ_FILE.
+        ok, why = gate_check("risk_assessor", Action.READ_FILE, {"source": pr.source})
+        if not ok:
+            signals = [Signal("policy_gate_denied", why)]
+            decision = self.policy.score(signals)
+            return self._finish(pr, run_id, trace, gate_checks, started, decision=decision, signals=signals)
+
+        signals, assess_trace, stats, classification = self.assessor.assess_detailed(
+            pr.title, pr.diff, body=pr.body
+        )
         for s in assess_trace:
-            trace.append(s)
-            audit.record(s)
+            emit(s)
+
         decision = self.policy.score(signals)
-        step("orchestrator", "verdict",
-             f"{decision.verdict.value} risk={decision.risk_score} "
-             f"reasons={len(decision.reasons)}")
+        step(
+            "orchestrator",
+            "verdict",
+            f"deterministic: {decision.verdict.value} risk={decision.risk_score} reasons={len(decision.reasons)}",
+        )
         if is_cancelled(run_id):
             step("orchestrator", "cancelled", "kill switch set after assessment")
-            return self._finish(pr, run_id, trace, started, cancelled=True,
-                                decision=decision, signals=signals)
+            return self._finish(
+                pr, run_id, trace, gate_checks, started,
+                cancelled=True, decision=decision, signals=signals,
+                classification=classification.kinds,
+            )
 
+        # 2. Live Multi-Agent LLM Reviewer (runs when live mode is active or requested).
+        llm_cfg = resolve_llm_config(pr.mode if pr.mode != "auto" else None)
+        live_requested = (pr.mode == "live") or (llm_cfg.mode == "live")
+        llm_review: LLMReviewResult | None = None
+
+        if live_requested:
+            ok_llm, why_llm = gate_check("llm_reviewer", Action.READ_FILE, {"source": pr.source})
+            if ok_llm:
+                llm_review, llm_signals, llm_trace, llm_gates = self.llm_reviewer.review(
+                    pr.title,
+                    pr.body,
+                    pr.diff,
+                    signals,
+                    requested_mode=pr.mode if pr.mode != "auto" else None,
+                    client_ip=client_ip,
+                )
+                for s in llm_trace:
+                    emit(s)
+                gate_checks.extend(llm_gates)
+
+                if llm_signals:
+                    signals.extend(llm_signals)
+                    decision = self.policy.score(signals)
+                    step(
+                        "orchestrator",
+                        "verdict_updated",
+                        f"after LLM reviewer + PolicyGate: {decision.verdict.value} risk={decision.risk_score}",
+                    )
+                elif not llm_review.ran and decision.verdict is Verdict.ALLOW_FIX:
+                    # True fail-closed contract: if live LLM semantic review was explicitly
+                    # requested and failed/unavailable on an ALLOW_FIX candidate, escalate!
+                    signals.append(Signal(
+                        "llm_unavailable",
+                        f"live LLM requested but unavailable ({llm_review.fallback_reason}) — escalated fail-closed",
+                    ))
+                    decision = self.policy.score(signals)
+                    step(
+                        "orchestrator",
+                        "verdict_updated",
+                        f"fail-closed LLM fallback: {decision.verdict.value} risk={decision.risk_score}",
+                    )
+
+        if is_cancelled(run_id):
+            step("orchestrator", "cancelled", "kill switch set after LLM review")
+            return self._finish(
+                pr, run_id, trace, gate_checks, started,
+                cancelled=True, decision=decision, signals=signals,
+                classification=classification.kinds, llm_review=llm_review,
+            )
+
+        # 3. TestRunner / GitHub CI Status evaluation (skipped on BLOCK).
         test_passed: bool | None = None
+        ci_status: dict[str, Any] | None = None
         fix_suggestion = ""
+        patch = ""
+        patch_validation: dict[str, Any] = {}
         escalation_pack = ""
 
         if decision.verdict is Verdict.BLOCK:
-            step("orchestrator", "blocked",
-                 "BLOCK: no further tools run (policy)")
+            step("orchestrator", "blocked", "BLOCK: no test or autofix tools run (policy)")
+        elif pr.ci_checks is not None:
+            # ADR-3: for a real GitHub PR we NEVER execute its code — read CI checks instead.
+            ok_ci, _ = gate_check("test_runner", Action.READ_FILE, {"source": pr.source})
+            if ok_ci:
+                ci_sigs, tstep, test_passed, ci_status = self.test_runner.evaluate_ci_checks(pr.ci_checks)
+                emit(tstep)
+                if ci_sigs:
+                    signals.extend(ci_sigs)
+                    decision = self.policy.score(signals)
+                    step(
+                        "orchestrator",
+                        "verdict_updated",
+                        f"after GitHub CI status: {decision.verdict.value} risk={decision.risk_score}",
+                    )
         else:
-            # TestRunner: fixture-owned tests only, sandboxed. The kill
-            # switch is wired into the run: if it fires mid-test the child
-            # process is killed at once instead of blocking until timeout.
-            sig, tstep, test_passed = self.test_runner.run(
-                pr.test_command,
-                should_stop=lambda: is_cancelled(run_id),
-            )
-            trace.append(tstep)
-            audit.record(tstep)
-            if sig is not None:
-                signals.append(sig)
-                decision = self.policy.score(signals)
-                step("orchestrator", "verdict_updated",
-                     f"after tests: {decision.verdict.value} risk={decision.risk_score}")
-            if is_cancelled(run_id):
-                step("orchestrator", "cancelled", "kill switch set after tests")
-                return self._finish(pr, run_id, trace, started, cancelled=True,
-                                    decision=decision, signals=signals,
-                                    test_passed=test_passed)
-
-        if decision.verdict is Verdict.ALLOW_FIX:
-            from .policy import Action
-            from .tools import parse_diff
-            # Gate on the REAL diff size — an earlier version hardcoded
-            # changed_lines=10/files=1 here, so a 100-line "trivial" fix
-            # sailed through the autofix limit check. The gate must see
-            # the actual numbers.
-            stats = parse_diff(pr.diff)
-            ok, why = self.gate.check("safe_fixer", Action.WRITE_PATCH,
-                                      {"fix_kinds": ["typo", "docs", "formatting"],
-                                       "changed_lines": stats.changed_lines,
-                                       "files": stats.file_count})
-            if ok:
-                fix_suggestion = self.fixer.suggest(pr.title, pr.diff)
-                step("safe_fixer", "suggestion_ready", fix_suggestion[:120])
+            if pr.test_command:
+                ok_test, why_test = gate_check("test_runner", Action.RUN_TESTS, {"fixture_owned": True})
             else:
-                step("safe_fixer", "gate_denied", why)
+                ok_test, why_test = True, "skipped"
+            if ok_test:
+                sig, tstep, test_passed = self.test_runner.run(
+                    pr.test_command,
+                    should_stop=lambda: is_cancelled(run_id),
+                )
+                emit(tstep)
+                if sig is not None:
+                    signals.append(sig)
+                    decision = self.policy.score(signals)
+                    step(
+                        "orchestrator",
+                        "verdict_updated",
+                        f"after tests: {decision.verdict.value} risk={decision.risk_score}",
+                    )
+            else:
+                signals.append(Signal("policy_gate_denied", why_test))
+                decision = self.policy.score(signals)
+
+            if is_cancelled(run_id):
+                step("orchestrator", "cancelled", "kill switch set during/after tests")
+                return self._finish(
+                    pr, run_id, trace, gate_checks, started,
+                    cancelled=True, decision=decision, signals=signals,
+                    classification=classification.kinds, llm_review=llm_review,
+                    test_passed=test_passed, ci_status=ci_status,
+                )
+
+        # 4. Safe-Fixer (ONLY when verdict is ALLOW_FIX; gate-checked with REAL classifier kinds).
+        if decision.verdict is Verdict.ALLOW_FIX and stats.changed_lines == 0:
+            step("safe_fixer", "skipped", "no changes — nothing to patch")
+        elif decision.verdict is Verdict.ALLOW_FIX:
+            ok_fix, why_fix = gate_check(
+                "safe_fixer",
+                Action.WRITE_PATCH,
+                {
+                    "fix_kinds": classification.kinds,
+                    "changed_lines": stats.changed_lines,
+                    "files": stats.file_count,
+                },
+            )
+            if ok_fix:
+                use_llm_fixer = bool(llm_review and llm_review.ran)
+                valid_patch, fix_suggestion, patch, patch_validation = self.fixer.propose_patch(
+                    pr.title,
+                    pr.diff,
+                    classification,
+                    use_llm=use_llm_fixer,
+                    requested_mode=pr.mode if pr.mode != "auto" else None,
+                    client_ip=client_ip,
+                )
+                if valid_patch:
+                    step("safe_fixer", "patch_validated", fix_suggestion)
+                else:
+                    step("safe_fixer", "patch_validation_failed", fix_suggestion)
+                    fix_suggestion = ""
+                    patch = ""
+                    signals.append(Signal(
+                        "patch_validation_failed",
+                        "; ".join(patch_validation.get("errors", ["patch failed validation"])),
+                    ))
+                    decision = self.policy.score(signals)
+                    step(
+                        "orchestrator",
+                        "verdict_updated",
+                        f"patch validation failed -> {decision.verdict.value} risk={decision.risk_score}",
+                    )
+            else:
+                # PolicyGate denial MUST upgrade ALLOW_FIX -> ESCALATE + build escalation pack!
+                step("safe_fixer", "gate_denied", why_fix)
+                signals.append(Signal("policy_gate_denied", why_fix))
+                decision = self.policy.score(signals)
+                step(
+                    "orchestrator",
+                    "verdict_updated",
+                    f"PolicyGate denied safe_fixer -> {decision.verdict.value} risk={decision.risk_score}",
+                )
+
+        # 5. EscalationWriter (ESCALATE or BLOCK — gate-checked via WRITE_COMMENT).
         if decision.verdict in (Verdict.ESCALATE, Verdict.BLOCK):
-            escalation_pack = self.writer.write(
-                pr.title, decision.verdict.value, decision.risk_score,
-                signals, decision.reasons)
-            step("escalation_writer", "pack_ready",
-                 f"{len(escalation_pack)} chars of evidence")
+            ok_esc, _ = gate_check(
+                "escalation_writer",
+                Action.WRITE_COMMENT,
+                {"verdict": decision.verdict.value},
+            )
+            if ok_esc:
+                escalation_pack = self.writer.write(
+                    pr.title,
+                    decision.verdict.value,
+                    decision.risk_score,
+                    signals,
+                    decision.reasons,
+                    vetoed_actions=(llm_review.vetoed_actions if llm_review else None),
+                    llm_explanation=(llm_review.explanation if llm_review else ""),
+                    ci_status=ci_status,
+                )
+                step("escalation_writer", "pack_ready", f"{len(escalation_pack)} chars of evidence")
 
         if is_cancelled(run_id):
             step("orchestrator", "cancelled", "kill switch set before summary")
-            return self._finish(pr, run_id, trace, started, cancelled=True,
-                                decision=decision, signals=signals,
-                                test_passed=test_passed)
+            return self._finish(
+                pr, run_id, trace, gate_checks, started,
+                cancelled=True, decision=decision, signals=signals,
+                classification=classification.kinds, llm_review=llm_review,
+                test_passed=test_passed, ci_status=ci_status,
+            )
 
-        summary, mode = summarise(pr.title, decision)
-        step("orchestrator", "summarised", f"mode={mode}")
-        return self._finish(pr, run_id, trace, started, decision=decision,
-                            signals=signals, summary=summary, mode=mode,
-                            escalation_pack=escalation_pack,
-                            fix_suggestion=fix_suggestion,
-                            test_passed=test_passed)
+        # 6. Summary (live Gemini/Anthropic or honest deterministic stub).
+        summary, mode_label, _used_live, _fallback = summarise_detailed(
+            pr.title,
+            decision,
+            requested_mode=pr.mode if pr.mode != "auto" else None,
+            client_ip=client_ip,
+        )
+        # If the live reviewer ran successfully (even if summary hit rate cap or succeeded),
+        # keep the label completely honest.
+        if llm_review and llm_review.ran and mode_label == "LLM: deterministic stub":
+            mode_label = f"LLM: live ({llm_review.model})"
+        step("orchestrator", "summarised", f"mode={mode_label}")
 
-    def _finish(self, pr: PRInput, run_id: str, trace: list[AgentStep],
-                started: float, decision=None, signals=None, summary: str = "",
-                mode: str = "deterministic stub", escalation_pack: str = "",
-                fix_suggestion: str = "", test_passed: bool | None = None,
-                cancelled: bool = False) -> RunResult:
-        from .policy import PolicyDecision
-        decision = decision or PolicyDecision(verdict=Verdict.ESCALATE,
-                                              risk_score=0, reasons=["cancelled"])
+        return self._finish(
+            pr,
+            run_id,
+            trace,
+            gate_checks,
+            started,
+            decision=decision,
+            signals=signals,
+            classification=classification.kinds,
+            llm_review=llm_review,
+            summary=summary,
+            mode=mode_label,
+            escalation_pack=escalation_pack,
+            fix_suggestion=fix_suggestion,
+            patch=patch,
+            patch_validation=patch_validation,
+            test_passed=test_passed,
+            ci_status=ci_status,
+        )
+
+    def _finish(
+        self,
+        pr: PRInput,
+        run_id: str,
+        trace: list[AgentStep],
+        gate_checks: list[GateCheckRecord],
+        started: float,
+        decision: PolicyDecision | None = None,
+        signals: list[Signal] | None = None,
+        classification: list[str] | None = None,
+        llm_review: LLMReviewResult | None = None,
+        summary: str = "",
+        mode: str = "LLM: deterministic stub",
+        escalation_pack: str = "",
+        fix_suggestion: str = "",
+        patch: str = "",
+        patch_validation: dict[str, Any] | None = None,
+        test_passed: bool | None = None,
+        ci_status: dict[str, Any] | None = None,
+        cancelled: bool = False,
+    ) -> RunResult:
+        decision = decision or PolicyDecision(
+            verdict=Verdict.ESCALATE,
+            risk_score=0,
+            reasons=["cancelled"],
+        )
         signals = signals or []
-        return RunResult(
+        result = RunResult(
             run_id=run_id,
             title=pr.title,
             source=pr.source,
@@ -159,11 +427,23 @@ class Orchestrator:
             reasons=decision.reasons,
             signals=[s.name for s in signals],
             trace=trace,
+            gate_checks=gate_checks,
+            classification=classification or [],
+            llm_review=llm_review,
             summary=summary or ("Run cancelled by kill switch." if cancelled else ""),
             summary_mode=mode,
             escalation_pack=escalation_pack,
             fix_suggestion=fix_suggestion,
+            patch=patch,
+            patch_validation=patch_validation or {},
             test_passed=test_passed,
+            ci_status=ci_status,
+            pr_meta=pr.repo_meta,
             cancelled=cancelled,
             duration_ms=int((time.monotonic() - started) * 1000),
         )
+        try:
+            get_store().save_run(result)
+        except Exception:
+            pass
+        return result

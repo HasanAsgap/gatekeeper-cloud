@@ -25,11 +25,9 @@ Daily, honest build log. Times in WIB (Asia/Jakarta).
   pack, pasted safe diff → ALLOW_FIX risk 0, dashboard 200, JSONL audit
   trail written per run.
 - **12:40** — Deploy: code is deploy-ready (Dockerfile, port 7860) but NO
-  hosting account is connected (no HF token, Vercel not connected, no
-  Docker in this VM). `DEPLOY.md` written with HF Spaces (primary) /
-  Render (backup) steps. **Butuh AL: pilih host + beri akses** (buat Space
-  HF, atau otorisasi Vercel, atau buat service Render) — asisten deploy
-  begitu akses ada. Ini satu-satunya blocker Day 1.
+  hosting account was connected yet. `DEPLOY.md` written with HF Spaces
+  (primary) / Render (backup) steps; the deploy stayed blocked on hosting
+  access until Vercel was chosen at 15:03 WIB.
 - *(entries appended as the day progresses)*
 - **12:57** — Deploy blocked: HF account `hasanasgap` created + email
   verified, but Space Docker/Gradio SDKs need PRO for new accounts — HF
@@ -47,7 +45,7 @@ Daily, honest build log. Times in WIB (Asia/Jakarta).
   ok, dashboard 200, fixture run allow_fix risk 0. README updated.
 - **15:24** — Uptime workflow added (ping /healthz + dashboard every 3h).
 
-## Day 2 — Tue Dec 1, 2026 (afternoon, hardening)
+## Day 1 (continued) — Tue Dec 1, 2026 (afternoon, hardening)
 
 - **Policy floor (real bug):** a lone destructive pattern (weight 35), a
   lone protected-path touch (30), or a lone failing test run (25) scored
@@ -88,3 +86,50 @@ Daily, honest build log. Times in WIB (Asia/Jakarta).
   eval 10/10 on pushed HEAD. Total ~1 min, well under 15 min. No
   stuck steps. (Tested on pushed HEAD 4886809; Day-2 changes land
   in the next push.)
+
+## Day 1 (continued) — Tue Dec 1, 2026 (evening, 90+ rebuild)
+
+- **Judge review (Neon, Extra High): 54/100 NO-GO** — Architecture 20/35,
+  Innovation 12/25, Utility 12/25, Demo 10/15. Full review in the goal
+  workspace (`hidden_files/judge-neon-20261201.md`). The judge verified
+  43/43 tests + 25/25 eval locally but found live fail-open bypasses,
+  zero live AI, no GitHub integration, a theatrical kill switch, a
+  Vercel test-runner crash, a broken Dockerfile COPY, and honesty gaps
+  (Safe-Fixer claim, false LLM-fallback escalation note, leaked email
+  in DEPLOY.md). Three failing tests from the first rebuild attempt
+  (an Antigravity run killed mid-way by quota) were fixed first:
+  docstring-only classifier (indented docstrings failed AST parse),
+  empty-diff no-op handling, and one test updated to the intended
+  fail-closed behaviour (PolicyGate denial upgrades to ESCALATE).
+- **Rebuild (this commit):** real multi-agent LLM loop (Gemini +
+  Anthropic, structured review + tool-calling through PolicyGate with
+  live veto → BLOCK/ESCALATE); allowlist-first fail-closed classifier
+  (AST docstring/comment/import/whitespace verification, title+body
+  injection/secret scan, expanded secret/auth/RCE/protected-path rules,
+  whitespace-only diff → HTTP 400); real GitHub integration (SSRF-safe
+  `pr_url` analyzer with CI Check Runs per ADR-3, HMAC webhook,
+  reusable GitHub Action); fixed `sys.executable` test runner,
+  Dockerfile COPY, honest LLM-fallback contract; async run lifecycle
+  (start + SSE stream + live in-flight Kill Switch demo on a 12 s slow
+  fixture) with durable SQLite store (+ optional Upstash) and recent-runs
+  endpoint; 48 fixtures (29 standard + 16 adversarial + 2 OSS + 1 slow)
+  with eval 48/48; two-column dashboard (PR URL input, live/deterministic
+  mode toggle, policy viewer, formatted audit trail, real patch block).
+- **Tests 43 → 84, all passing** (41 new: GitHub module, API surface,
+  webhook, async kill switch, store round-trip). Eval 48/48, unsafe
+  auto-fix 0, escalation recall 37/37 (100%), false escalation 0/11.
+- **Code-similarity check vs. frozen Agentware tag (PROVENANCE.md):**
+  run Dec 1, 2026 — extracted `agentware-frozen-pre-zyrelyx` at commit
+  `d714da0` (tag verified on remote; local clone had the commit but no
+  local tag) and compared all 45 repo files (SHA-256 + difflib on shared
+  paths) against the frozen tree's 393 files. Result: **no application
+  code copied**. The single byte-identical file is the empty
+  `tests/__init__.py` (0 bytes, standard package marker). Shared-path
+  similarity: LICENSE 0.95 (standard MIT boilerplate), README.md 0.01,
+  tests/test_policy.py 0.06, tests/test_tools.py 0.15, .env.example 0.17.
+- **Live-LLM credential note:** the registered Anthropic account holds
+  $0 credits (API calls blocked) and the Gemini connector is an
+  unfilled template — so live mode is fully wired and proven with
+  mocked HTTP, but the deployed demo needs a fresh free-tier Gemini API
+  key set as a Vercel env var before a judge can see live LLM runs.
+  Until then the honest stub badge stays on.
