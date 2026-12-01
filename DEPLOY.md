@@ -21,7 +21,9 @@ To redeploy: push to `master`. To verify from outside:
 Optional live-LLM env vars (set in the Vercel dashboard, never in the
 repo): `GATEKEEPER_LLM_MODE=live`, `GEMINI_API_KEY` and/or
 `ANTHROPIC_API_KEY`, `GATEKEEPER_LLM_MODEL` (optional; defaults to
-`gemini-2.5-flash` / `claude-3-5-haiku-latest`). Without a key the demo
+`gemini-3.5-flash` / `claude-3-5-haiku-latest`; Gemini falls back to
+`gemini-3.5-flash-lite`, then `gemini-3.8-flash`, on HTTP 404 — Google no
+longer serves the 2.5 models to brand-new keys). Without a key the demo
 stays in honest deterministic-stub mode. Optional GitHub webhook:
 `GITHUB_WEBHOOK_SECRET` (+ `GITHUB_TOKEN` and `GATEKEEPER_WEBHOOK_COMMENT=1`
 to post escalation comments). Optional durable multi-instance store:

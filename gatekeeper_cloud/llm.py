@@ -1,7 +1,7 @@
 """Multi-provider LLM layer (Gemini + Anthropic) with budget guard & tool-calling.
 
 Supports:
-  - Google Gemini (GEMINI_API_KEY, default model gemini-2.5-flash)
+  - Google Gemini (GEMINI_API_KEY, default model gemini-3.5-flash)
   - Anthropic Claude (ANTHROPIC_API_KEY, default model claude-3-5-haiku-latest)
   - Deterministic stub fallback (zero API keys, zero cost)
 
@@ -30,7 +30,12 @@ import httpx
 from .http import httpx_kwargs
 from .policy import PolicyDecision
 
-DEFAULT_GEMINI_MODEL = "gemini-2.5-flash"
+DEFAULT_GEMINI_MODEL = "gemini-3.5-flash"
+# Google limits the 2.5 models to projects that already used them: a brand-new
+# AI Studio key gets HTTP 404 on generateContent for gemini-2.5-flash (key is
+# fine, model is not served to new keys). 3.5-flash was verified 200 with a
+# fresh key on v1beta (Nov 2026); fallbacks cover future renames/retirements.
+GEMINI_MODEL_FALLBACKS = ("gemini-3.5-flash-lite", "gemini-3.8-flash")
 DEFAULT_ANTHROPIC_MODEL = "claude-3-5-haiku-latest"
 
 # Tool schema shared across Gemini and Anthropic for the LLM Reviewer Agent.
@@ -378,8 +383,49 @@ def _anthropic_post(
         timeout=timeout,
         **httpx_kwargs(),  # explicit proxy; never trust_env (see http.py)
     )
-    resp.raise_for_status()
+    try:
+        resp.raise_for_status()
+    except httpx.HTTPStatusError as exc:
+        # Surface the status + Gemini's JSON error body in the exception text.
+        # (Previously only "HTTPStatusError" reached the trace, which hid the
+        # real cause — e.g. 404 "model no longer available to new users".)
+        # The error body never contains the API key.
+        body = (resp.text or "")[:300].replace("\n", " ")
+        raise httpx.HTTPStatusError(
+            f"{exc} | error body: {body}",
+            request=exc.request,
+            response=exc.response,
+        ) from exc
     return resp.json()
+
+
+def _gemini_post_resilient(
+    api_key: str,
+    model: str,
+    *args: Any,
+    **kwargs: Any,
+) -> tuple[dict[str, Any], str]:
+    """Call Gemini, falling back to other models on HTTP 404 only.
+
+    A 404 means *this model* is not served to this key/project (the known
+    2.5-models restriction for new keys); another model name usually works.
+    Any other status (401/403/429/5xx) is raised immediately — retrying a
+    bad key or an exhausted quota with a different model helps nobody.
+    Returns (response_json, model_actually_used).
+    """
+    candidates = [model] + [m for m in GEMINI_MODEL_FALLBACKS if m != model]
+    last_exc: Exception | None = None
+    for candidate in candidates:
+        try:
+            return _gemini_post(api_key, candidate, *args, **kwargs), candidate
+        except httpx.HTTPStatusError as exc:
+            last_exc = exc
+            status = exc.response.status_code if exc.response is not None else None
+            if status != 404:
+                raise
+            # 404: model not available to this key — try the next name.
+    assert last_exc is not None  # candidates is never empty
+    raise last_exc
 
 
 def _gemini_post(
@@ -414,7 +460,19 @@ def _gemini_post(
         timeout=timeout,
         **httpx_kwargs(),  # explicit proxy; never trust_env (see http.py)
     )
-    resp.raise_for_status()
+    try:
+        resp.raise_for_status()
+    except httpx.HTTPStatusError as exc:
+        # Surface the status + Gemini's JSON error body in the exception text.
+        # (Previously only "HTTPStatusError" reached the trace, which hid the
+        # real cause — e.g. 404 "model no longer available to new users".)
+        # The error body never contains the API key.
+        body = (resp.text or "")[:300].replace("\n", " ")
+        raise httpx.HTTPStatusError(
+            f"{exc} | gemini error body: {body}",
+            request=exc.request,
+            response=exc.response,
+        ) from exc
     return resp.json()
 
 
@@ -549,9 +607,10 @@ def call_llm_reviewer(
         "subtle_bugs, auth_issues, explanation, requested_actions."
     )
 
+    model_used = cfg.model
     try:
         if cfg.provider == "gemini":
-            data = _gemini_post(
+            data, model_used = _gemini_post_resilient(
                 cfg.api_key,
                 cfg.model,
                 user_prompt,
@@ -620,7 +679,7 @@ def call_llm_reviewer(
         return RawLLMReview(
             ok=True,
             provider=cfg.provider,
-            model=cfg.model,
+            model=model_used,
             review=review_payload,
             tool_calls=repo_action_calls,
             tokens_used=tokens,
@@ -630,7 +689,7 @@ def call_llm_reviewer(
             ok=False,
             provider=cfg.provider,
             model=cfg.model,
-            error=f"LLM reviewer call failed: {type(exc).__name__}",
+            error=f"LLM reviewer call failed: {type(exc).__name__}: {str(exc)[:300]}",
         )
 
 
@@ -676,7 +735,7 @@ def call_llm_safe_fixer(
     )
     try:
         if cfg.provider == "gemini":
-            data = _gemini_post(
+            data, _model_used = _gemini_post_resilient(
                 cfg.api_key, cfg.model, user_prompt,
                 system=system_prompt, max_tokens=500, timeout=20,
             )
@@ -697,7 +756,7 @@ def call_llm_safe_fixer(
         patch_text = (m.group(1) if m else raw).strip() + "\n"
         return patch_text, tokens, ""
     except Exception as exc:
-        return None, 0, f"LLM safe_fixer call failed: {type(exc).__name__}"
+        return None, 0, f"LLM safe_fixer call failed: {type(exc).__name__}: {str(exc)[:300]}"
 
 
 # ---------------------------------------------------------------------------
@@ -715,7 +774,7 @@ def _live_summary(cfg: LLMConfig, title: str, decision: PolicyDecision) -> tuple
     )
     try:
         if cfg.provider == "gemini":
-            data = _gemini_post(cfg.api_key, cfg.model, prompt, max_tokens=200, timeout=20)
+            data, _model_used = _gemini_post_resilient(cfg.api_key, cfg.model, prompt, max_tokens=200, timeout=20)
             tokens = _extract_tokens_gemini(data, len(prompt))
             text = _extract_text_gemini(data)
         else:
