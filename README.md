@@ -10,7 +10,9 @@ applied automatically. Anything destructive, ambiguous, or injected is STOPPED
 and escalated to a human with evidence.
 
 Built for the **Zyrelyx Global AI Hackathon** (Dec 1–7, 2026 sprint, $15,000
-winner-take-all). Live demo: *(URL added once deployed — Day 1 target)*.
+winner-take-all). Live demo: **not yet deployed — see [`DEPLOY.md`](DEPLOY.md)**.
+Day-1 code is deploy-ready (Dockerfile, `/healthz`); the live URL needs a
+hosting account (HF Spaces primary, Render backup).
 
 > **Sprint honesty statement.** All application code, agent prompts, and agent
 > logic in this repository were written during the Zyrelyx sprint window,

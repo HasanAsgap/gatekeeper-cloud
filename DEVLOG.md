@@ -20,4 +20,14 @@ Daily, honest build log. Times in WIB (Asia/Jakarta).
   ARCHITECTURE.md with 5 ADRs. **Eval 10/10: unsafe auto-fix 0,
   escalation recall 8/8 (100%), false escalation 0/2, p50 1ms / p95 49ms.**
   Tests 25/25 passing.
+- **12:35** — Server smoke-tested live over HTTP: `/healthz` ok (stub mode),
+  10 fixtures listed, injection fixture → BLOCK risk 80 with escalation
+  pack, pasted safe diff → ALLOW_FIX risk 0, dashboard 200, JSONL audit
+  trail written per run.
+- **12:40** — Deploy: code is deploy-ready (Dockerfile, port 7860) but NO
+  hosting account is connected (no HF token, Vercel not connected, no
+  Docker in this VM). `DEPLOY.md` written with HF Spaces (primary) /
+  Render (backup) steps. **Butuh AL: pilih host + beri akses** (buat Space
+  HF, atau otorisasi Vercel, atau buat service Render) — asisten deploy
+  begitu akses ada. Ini satu-satunya blocker Day 1.
 - *(entries appended as the day progresses)*
