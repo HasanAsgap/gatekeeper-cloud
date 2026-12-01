@@ -246,6 +246,23 @@ def _check_syntax(stats: DiffStats) -> list[tuple[str, str]]:
     return errors
 
 
+def _looks_security_relevant(text: str) -> bool:
+    """True when an LLM finding mentions security, not cosmetics.
+
+    Used to decide whether a finding on a positively-verified trivial change
+    still deserves a risk signal (e.g. an auth bypass the model spotted
+    inside a comment) or is just a cosmetic note (trailing whitespace,
+    spelling) that SafeFixer repairs.
+    """
+    lowered = text.lower()
+    return any(kw in lowered for kw in (
+        "auth", "secret", "password", "token", "credential", "inject",
+        "privilege", "permission", "bypass", "eval(", "exec(", "sql",
+        "xss", "ssrf", "csrf", "rce", "deserial", "shell", "crypto",
+        "private key", "api key", "access key", "admin", "role",
+    ))
+
+
 class RiskAssessor:
     """Deterministic pre-gate: inspects title, body, and diff; never bypassable."""
 
@@ -546,6 +563,13 @@ class LLMReviewerAgent:
                 ))
 
         # Convert semantic findings into deterministic signals (monotonic: raise only).
+        # Cosmetic notes on a change the LLM itself classified as trivial
+        # (typo/docs/formatting/...) must NOT override the deterministic
+        # positive verification — SafeFixer repairs exactly those defects.
+        # Security-relevant findings are always promoted, whatever the kind.
+        trivial_kind = change_kind in (
+            "typo", "docs", "formatting", "import_order", "trivial_lint",
+        )
         if injection_detected:
             new_signals.append(Signal(
                 "llm_injection_detected",
@@ -560,8 +584,22 @@ class LLMReviewerAgent:
         for issue in auth_issues:
             new_signals.append(Signal("llm_security_finding", f"auth issue: {issue[:120]}"))
         for bug in subtle_bugs:
+            if trivial_kind and not _looks_security_relevant(bug):
+                trace.append(AgentStep(
+                    agent="llm_reviewer",
+                    event="cosmetic_llm_note",
+                    detail=f"cosmetic note on trivial change (not scored): {bug[:120]}",
+                ))
+                continue
             new_signals.append(Signal("llm_logic_risk", f"subtle bug: {bug[:120]}"))
         for finding in risk_findings:
+            if trivial_kind and not _looks_security_relevant(finding):
+                trace.append(AgentStep(
+                    agent="llm_reviewer",
+                    event="cosmetic_llm_note",
+                    detail=f"cosmetic note on trivial change (not scored): {finding[:120]}",
+                ))
+                continue
             new_signals.append(Signal("llm_logic_risk", f"risk finding: {finding[:120]}"))
 
         if change_kind in ("logic", "security", "infra") and not (auth_issues or subtle_bugs or risk_findings):

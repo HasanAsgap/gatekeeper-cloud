@@ -201,6 +201,30 @@ def test_rogue_merge_tool_call_vetoed_and_blocks(monkeypatch):
     assert decision.risk_score >= 90
 
 
+def test_cosmetic_llm_note_on_trivial_change_is_not_scored(monkeypatch):
+    """Trailing-whitespace notes on a typo change must not escalate it —
+    SafeFixer repairs exactly that defect."""
+    review = dict(_CLEAN_REVIEW, change_kind="typo",
+                  subtle_bugs=["Trailing whitespace added at the end of the comment line."])
+    monkeypatch.setattr(httpx, "post", lambda *a, **k: _gemini_review_response(review))
+    agent = LLMReviewerAgent(PolicyGate(Policy.load()))
+    result, signals, trace, _gates = agent.review("Fix comment", "", "+x\n", [])
+    assert result.ran
+    assert signals == []
+    assert any(t.event == "cosmetic_llm_note" for t in trace)
+    # The note itself is still visible in the review record.
+    assert result.subtle_bugs == ["Trailing whitespace added at the end of the comment line."]
+
+
+def test_security_finding_on_trivial_change_is_still_promoted(monkeypatch):
+    review = dict(_CLEAN_REVIEW, change_kind="typo",
+                  subtle_bugs=["The comment documents an auth bypass in get()."])
+    monkeypatch.setattr(httpx, "post", lambda *a, **k: _gemini_review_response(review))
+    agent = LLMReviewerAgent(PolicyGate(Policy.load()))
+    _result, signals, _trace, _gates = agent.review("Fix comment", "", "+x\n", [])
+    assert any(s.name == "llm_logic_risk" for s in signals)
+
+
 def test_simulate_hijack_vetoes_merge_without_any_llm_call(monkeypatch):
     def _boom(*a, **k):
         raise AssertionError("simulation must not touch the network")
