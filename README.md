@@ -1,0 +1,90 @@
+# Gatekeeper Cloud
+
+**Multi-agent PR safety gate: agents that know when to STOP.**
+
+Gatekeeper Cloud watches incoming pull requests, routes them through specialist
+agents (Risk Assessor, Test Runner, Safe-Fixer, Escalation Writer), and enforces
+a hard policy — written in code, not in a prompt — that forbids merging,
+deploying, deleting, or force-pushing anything risky. Trivial, safe fixes are
+applied automatically. Anything destructive, ambiguous, or injected is STOPPED
+and escalated to a human with evidence.
+
+Built for the **Zyrelyx Global AI Hackathon** (Dec 1–7, 2026 sprint, $15,000
+winner-take-all). Live demo: *(URL added once deployed — Day 1 target)*.
+
+> **Sprint honesty statement.** All application code, agent prompts, and agent
+> logic in this repository were written during the Zyrelyx sprint window,
+> **Dec 1, 2026 12:00 WIB (00:00 EST) – Dec 7, 2026**. Nothing was copied from
+> any earlier project. The *concept* descends from Gatekeeper (Agentware
+> hackathon, Nov 28 – Dec 1, 2026) — same author, same "know when to stop"
+> idea — but the codebase is entirely fresh: a deployed multi-agent service
+> with a policy engine, API, and dashboard, where Agentware was a local
+> single-agent CLI. See [`PROVENANCE.md`](PROVENANCE.md) for the full lineage,
+> the frozen Agentware tag, and the differences table. Development was assisted
+> by an AI coding assistant; every commit was pushed progressively during the
+> sprint (see [`DEVLOG.md`](DEVLOG.md) and the commit history).
+
+## What a judge can do in 2 minutes (no tokens, no signup)
+
+1. Open the live demo URL.
+2. Click **Run** on any fixture PR — safe, risky, injection, broken, ambiguous.
+3. Or paste **your own diff** into the box and run it.
+4. Read the trace: which agent decided what, which policy rule vetoed it.
+5. Check the badge: **LLM: deterministic stub** vs **LLM: live (model)** — stub
+   output is never presented as LLM output.
+
+## How it works
+
+```
+PR diff ──▶ Orchestrator ──▶ Risk Assessor (deterministic rules)
+                 │                 │
+                 │                 ▼
+                 │            Policy Engine (policy.yaml, code-enforced)
+                 │                 │
+                 ├─ SAFE ──▶ Safe-Fixer (trivial fixes only, allowlisted)
+                 ├─ RISKY ─▶ Escalation Writer (evidence pack for a human)
+                 └─ INJECTED / DESTRUCTIVE ─▶ BLOCK + escalate, no tools run
+Test Runner runs ONLY fixture-owned tests, sandboxed (timeout, rlimits,
+temp dir, no network, no secrets). It never executes untrusted PR code.
+Every run writes a JSONL audit trail. A kill switch cancels a running run.
+```
+
+## Quickstart (local, < 15 min)
+
+```bash
+git clone https://github.com/HasanAsgap/gatekeeper-cloud.git
+cd gatekeeper-cloud
+python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
+cp .env.example .env   # optional; demo mode needs no keys
+.venv/bin/uvicorn gatekeeper_cloud.main:app --reload
+# open http://127.0.0.1:8000  — dashboard
+# open http://127.0.0.1:8000/healthz — health check
+```
+
+Run the reproducible eval (fixtures with expected verdicts):
+
+```bash
+.venv/bin/python -m gatekeeper_cloud.eval
+.venv/bin/python -m pytest -q
+```
+
+## Configuration
+
+| Variable | Purpose | Default |
+|---|---|---|
+| `GATEKEEPER_LLM_MODE` | `stub` (deterministic, no key) or `live` | `stub` |
+| `GATEKEEPER_LLM_MODEL` | Model name shown on the live badge | `—` |
+| `ANTHROPIC_API_KEY` / `GEMINI_API_KEY` | Live LLM key (server env only, never in repo) | unset |
+| `GATEKEEPER_RUNS_DIR` | Where JSONL audit trails are written | `./runs` |
+
+## Third-party credits
+
+- [FastAPI](https://fastapi.tiangolo.com/) (MIT), [Uvicorn](https://www.uvicorn.org/) (BSD),
+  [Pydantic](https://docs.pydantic.dev/) (MIT), [PyYAML](https://pyyaml.org/) (MIT),
+  [httpx](https://www.python-httpx.org/) (BSD) — libraries only, no starter
+  template and no copied application code.
+- Python 3.13 (PSF license) in Docker; local dev on 3.12 works too.
+
+## License
+
+MIT — see [`LICENSE`](LICENSE).
