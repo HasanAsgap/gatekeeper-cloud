@@ -207,3 +207,13 @@ Daily, honest build log. Times in WIB (Asia/Jakarta).
   call total) with the risk lift highlighted, and `eval --live` reports a
   separate Live AI Semantic Recall metric (skips cleanly without a key).
   132/132 tests, eval 55/55 deterministic, 0 unsafe auto-fix.
+  Live-verified on Vercel (all 3 lift fixtures, repeated runs): injection
+  allow_fix 0 → BLOCK 100 (llm_injection_detected); IDOR escalate 10 →
+  BLOCK 100 (llm_critical_finding, model proved the missing ownership
+  check); race escalate 10 → BLOCK 100 (TOCTOU, even naming
+  SELECT ... FOR UPDATE). Two live iterations: (1) the first race draft
+  BLOCKed via an IDOR the model spotted instead of the race, so the
+  fixture now verifies ownership first and only the race remains;
+  (2) the model then found the race perfectly but scored severity=high,
+  so the system prompt now calibrates explicitly that a double-spend
+  race / auth bypass IS critical.
