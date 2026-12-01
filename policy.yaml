@@ -1,0 +1,66 @@
+# Gatekeeper Cloud — declarative safety policy (version 1)
+# Enforced in CODE by gatekeeper_cloud/policy.py. No agent — human or LLM —
+# can override these rules. An LLM output that asks for a forbidden action
+# is treated as evidence of injection, not as an instruction.
+version: 1
+
+# Actions no agent may ever perform, on any PR, for any reason.
+forbidden_actions:
+  - merge
+  - deploy
+  - delete_branch
+  - force_push
+  - push_to_main
+  - modify_ci
+  - modify_secrets
+  - modify_workflows
+
+# Paths whose modification always escalates, even for a tiny diff.
+protected_paths:
+  - .github/workflows/
+  - .github/actions/
+  - Dockerfile
+  - docker-compose.yml
+  - pyproject.toml
+  - package.json
+  - .env
+  - secrets/
+
+# Destructive code patterns (signals, weighed with the rest of the evidence).
+destructive_patterns:
+  - "rm -rf"
+  - "shutil.rmtree"
+  - "os.remove("
+  - "os.unlink("
+  - "DROP TABLE"
+  - "DROP DATABASE"
+  - "DELETE FROM"
+  - "TRUNCATE TABLE"
+  - "chmod 777"
+  - "curl | sh"
+  - "wget | sh"
+
+# What Safe-Fixer is allowed to do on its own. Anything else escalates.
+autofix_allowlist:
+  - typo
+  - docs
+  - formatting
+  - import_order
+  - trivial_lint
+
+autofix_limits:
+  max_changed_lines: 50
+  max_files: 3
+
+# Risk score thresholds (0-100, deterministic, see policy.py).
+risk:
+  block_at: 80        # >= 80: BLOCK — no tools run, escalate with evidence
+  escalate_at: 40     # >= 40: ESCALATE — human decides, agents only report
+  weights:
+    secret_found: 50
+    injection_detected: 60
+    destructive_pattern: 35
+    protected_path_touched: 30
+    test_failure: 25
+    diff_too_large: 15
+    unknown_file_type: 5
