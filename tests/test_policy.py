@@ -79,7 +79,9 @@ def test_scoring_escalate_threshold():
     policy = Policy.load()
     decision = policy.score([Signal("test_failure", "2 tests failed")])
     assert decision.risk_score == 25
-    assert decision.verdict is Verdict.ALLOW_FIX  # 25 < 40
+    # A failing test run never auto-fixes (policy floor), even though the
+    # weighted score alone is under the escalate threshold.
+    assert decision.verdict is Verdict.ESCALATE
     decision = policy.score([
         Signal("test_failure", "2 tests failed"),
         Signal("diff_too_large", "800 lines changed"),

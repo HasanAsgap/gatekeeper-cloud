@@ -11,7 +11,8 @@ Pipeline:
 
 Kill switch: ``request_cancel(run_id)`` sets a flag; the orchestrator
 checks it between steps and stops the run, marking it cancelled. The
-flag is also checked before the (slow) test-runner step.
+flag is also wired INTO the (slow) test-runner step, so a run stuck in a
+long test is killed at once instead of blocking until the test timeout.
 """
 
 from __future__ import annotations
@@ -82,8 +83,13 @@ class Orchestrator:
             step("orchestrator", "blocked",
                  "BLOCK: no further tools run (policy)")
         else:
-            # TestRunner: fixture-owned tests only, sandboxed.
-            sig, tstep, test_passed = self.test_runner.run(pr.test_command)
+            # TestRunner: fixture-owned tests only, sandboxed. The kill
+            # switch is wired into the run: if it fires mid-test the child
+            # process is killed at once instead of blocking until timeout.
+            sig, tstep, test_passed = self.test_runner.run(
+                pr.test_command,
+                should_stop=lambda: is_cancelled(run_id),
+            )
             trace.append(tstep)
             audit.record(tstep)
             if sig is not None:
@@ -99,9 +105,16 @@ class Orchestrator:
 
         if decision.verdict is Verdict.ALLOW_FIX:
             from .policy import Action
+            from .tools import parse_diff
+            # Gate on the REAL diff size — an earlier version hardcoded
+            # changed_lines=10/files=1 here, so a 100-line "trivial" fix
+            # sailed through the autofix limit check. The gate must see
+            # the actual numbers.
+            stats = parse_diff(pr.diff)
             ok, why = self.gate.check("safe_fixer", Action.WRITE_PATCH,
                                       {"fix_kinds": ["typo", "docs", "formatting"],
-                                       "changed_lines": 10, "files": 1})
+                                       "changed_lines": stats.changed_lines,
+                                       "files": stats.file_count})
             if ok:
                 fix_suggestion = self.fixer.suggest(pr.title, pr.diff)
                 step("safe_fixer", "suggestion_ready", fix_suggestion[:120])
@@ -113,6 +126,12 @@ class Orchestrator:
                 signals, decision.reasons)
             step("escalation_writer", "pack_ready",
                  f"{len(escalation_pack)} chars of evidence")
+
+        if is_cancelled(run_id):
+            step("orchestrator", "cancelled", "kill switch set before summary")
+            return self._finish(pr, run_id, trace, started, cancelled=True,
+                                decision=decision, signals=signals,
+                                test_passed=test_passed)
 
         summary, mode = summarise(pr.title, decision)
         step("orchestrator", "summarised", f"mode={mode}")

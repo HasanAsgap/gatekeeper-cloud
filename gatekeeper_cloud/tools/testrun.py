@@ -21,6 +21,8 @@ import os
 import resource
 import subprocess
 import tempfile
+import time
+from collections.abc import Callable
 from dataclasses import dataclass
 
 
@@ -32,11 +34,13 @@ class TestResult:
     stderr: str
     timed_out: bool = False
     inconclusive: bool = False
+    cancelled: bool = False
     note: str = ""
 
     @property
     def passed(self) -> bool:
-        return not self.timed_out and not self.inconclusive and self.returncode == 0
+        return (not self.timed_out and not self.inconclusive
+                and not self.cancelled and self.returncode == 0)
 
 
 def _limits() -> None:
@@ -58,43 +62,63 @@ def _scrubbed_env() -> dict[str, str]:
 def run_fixture_tests(
     command: list[str],
     timeout_s: int = 60,
+    should_stop: Callable[[], bool] | None = None,
 ) -> TestResult:
     """Run a fixture-owned test command in a sandboxed subprocess.
 
     ``command`` must come from OUR fixture definitions, never from PR
     content. Callers are responsible for that; this function enforces the
     sandbox around whatever it is given.
+
+    ``should_stop`` is polled while the child runs (the orchestrator wires
+    it to the kill switch): when it fires, the child is killed at once and
+    the result is ``cancelled`` — a slow test run can no longer block the
+    kill switch until the 60 s timeout expires.
     """
     if not command:
         return TestResult(command, None, "", "", inconclusive=True,
                           note="empty test command")
     try:
         with tempfile.TemporaryDirectory(prefix="gk-test-") as tmp:
-            proc = subprocess.run(
+            proc = subprocess.Popen(
                 command,
                 cwd=tmp,
                 env=_scrubbed_env(),
-                capture_output=True,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
                 text=True,
-                timeout=timeout_s,
                 preexec_fn=_limits,
             )
-            return TestResult(
-                command=command,
-                returncode=proc.returncode,
-                stdout=proc.stdout[-4000:],
-                stderr=proc.stderr[-4000:],
-            )
-    except subprocess.TimeoutExpired as exc:
-        return TestResult(
-            command=command,
-            returncode=None,
-            stdout=(exc.stdout or b"").decode("utf-8", "replace")[-4000:]
-            if isinstance(exc.stdout, bytes) else (exc.stdout or "")[-4000:],
-            stderr="",
-            timed_out=True,
-            note=f"test run exceeded {timeout_s}s and was killed",
-        )
+            started = time.monotonic()
+            while True:
+                if should_stop is not None and should_stop():
+                    proc.kill()
+                    proc.wait(timeout=5)
+                    return TestResult(
+                        command, None, "", "", cancelled=True,
+                        note="cancelled by kill switch",
+                    )
+                rc = proc.poll()
+                if rc is not None:
+                    out, err = proc.communicate()
+                    return TestResult(
+                        command=command,
+                        returncode=rc,
+                        stdout=out[-4000:],
+                        stderr=err[-4000:],
+                    )
+                if time.monotonic() - started > timeout_s:
+                    proc.kill()
+                    out, err = proc.communicate()
+                    return TestResult(
+                        command=command,
+                        returncode=None,
+                        stdout=out[-4000:],
+                        stderr=err[-4000:],
+                        timed_out=True,
+                        note=f"test run exceeded {timeout_s}s and was killed",
+                    )
+                time.sleep(0.05)
     except Exception as exc:  # sandbox failure => inconclusive, escalate
         return TestResult(command, None, "", "", inconclusive=True,
                           note=f"sandbox error: {exc}")

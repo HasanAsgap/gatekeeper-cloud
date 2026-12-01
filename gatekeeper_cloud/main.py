@@ -16,6 +16,7 @@ presented as LLM output.
 from __future__ import annotations
 
 import os
+import re
 
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import HTMLResponse, JSONResponse
@@ -29,11 +30,26 @@ from .orchestrator import Orchestrator, is_cancelled, request_cancel
 app = FastAPI(title="Gatekeeper Cloud", version="0.1.0")
 _orchestrator = Orchestrator()
 
+# Run ids are server-generated hex (12 chars). Anything else in the URL
+# is rejected — without this, /api/runs/{id} could read audit files
+# outside the runs directory via ../ path traversal.
+_RUN_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+
+
+def _validate_run_id(run_id: str) -> None:
+    if not _RUN_ID_RE.match(run_id):
+        raise HTTPException(400, "invalid run id")
+
 
 def llm_mode_label() -> str:
     mode = os.environ.get("GATEKEEPER_LLM_MODE", "stub").lower()
     model = os.environ.get("GATEKEEPER_LLM_MODEL", "").strip()
     if mode == "live" and model:
+        # Honest badge: "live (model)" is only claimed when a key is
+        # actually present. Without one the summary falls back to stub,
+        # so the badge must say so too — never present stub as live.
+        if not os.environ.get("ANTHROPIC_API_KEY"):
+            return "LLM: live requested, no key — stub fallback"
         return f"LLM: live ({model})"
     if mode == "live":
         return "LLM: live requested, no model set — stub fallback"
@@ -87,6 +103,7 @@ def run_pr(req: RunRequest) -> JSONResponse:
 
 @app.get("/api/runs/{run_id}")
 def run_trail(run_id: str) -> dict:
+    _validate_run_id(run_id)
     trail = AuditTrail(run_id).read()
     if not trail:
         raise HTTPException(404, f"unknown run: {run_id}")
@@ -95,8 +112,11 @@ def run_trail(run_id: str) -> dict:
 
 @app.post("/api/runs/{run_id}/cancel")
 def cancel_run(run_id: str) -> dict:
+    _validate_run_id(run_id)
+    known_run = bool(AuditTrail(run_id).read())
     request_cancel(run_id)
-    return {"run_id": run_id, "cancelled": is_cancelled(run_id)}
+    return {"run_id": run_id, "cancelled": is_cancelled(run_id),
+            "known_run": known_run}
 
 
 DASHBOARD_HTML = """<!DOCTYPE html>
@@ -135,6 +155,10 @@ sprint, Dec 1–7 2026. See <a href="https://github.com/HasanAsgap/gatekeeper-cl
 <div id="result"><small>No run yet. Pick a fixture above.</small></div>
 
 <script>
+// Escape before innerHTML: PR titles, summaries and reasons can contain
+// pasted-diff text (e.g. a <script> tag in a title). Without this the
+// dashboard would execute it — an XSS hole in a security tool.
+function esc(s){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
 async function loadMode(){
   const r = await fetch('/healthz'); const j = await r.json();
   const el = document.getElementById('mode');
@@ -144,20 +168,20 @@ async function loadMode(){
 async function loadFixtures(){
   const r = await fetch('/api/fixtures'); const list = await r.json();
   document.getElementById('fixtures').innerHTML = list.map(f =>
-    `<div class="card"><b>${f.title}</b> <small>${f.id} · ${f.category} · expected: ${f.expected_verdict}</small><br>
-     <button onclick="runFixture('${f.id}')">Run</button></div>`).join('');
+    `<div class="card"><b>${esc(f.title)}</b> <small>${esc(f.id)} · ${esc(f.category)} · expected: ${esc(f.expected_verdict)}</small><br>
+     <button onclick="runFixture('${esc(f.id)}')">Run</button></div>`).join('');
 }
 function showResult(j){
   const v = j.verdict;
   document.getElementById('result').innerHTML =
     `<div class="card"><span class="verdict ${v}">${v.toUpperCase()}</span>
-     <span class="badge stub">${j.summary_mode}</span>
-     <small> · risk ${j.risk_score}/100 · run ${j.run_id} · ${j.duration_ms}ms</small>
-     <p>${j.summary}</p>
-     <h3>Why</h3><ul>${j.reasons.map(r=>`<li>${r}</li>`).join('')||'<li>no risk signals</li>'}</ul>
-     ${j.fix_suggestion?`<h3>Safe-Fixer</h3><p>${j.fix_suggestion}</p>`:''}
-     ${j.escalation_pack?`<h3>Escalation pack</h3><pre>${j.escalation_pack}</pre>`:''}
-     <h3>Trace</h3><pre>${j.trace.map(t=>t.agent+' · '+t.event+' · '+t.detail).join('\\n')}</pre>
+     <span class="badge stub">${esc(j.summary_mode)}</span>
+     <small> · risk ${j.risk_score}/100 · run ${esc(j.run_id)} · ${j.duration_ms}ms</small>
+     <p>${esc(j.summary)}</p>
+     <h3>Why</h3><ul>${j.reasons.map(r=>`<li>${esc(r)}</li>`).join('')||'<li>no risk signals</li>'}</ul>
+     ${j.fix_suggestion?`<h3>Safe-Fixer</h3><p>${esc(j.fix_suggestion)}</p>`:''}
+     ${j.escalation_pack?`<h3>Escalation pack</h3><pre>${esc(j.escalation_pack)}</pre>`:''}
+     <h3>Trace</h3><pre>${j.trace.map(t=>esc(t.agent)+' · '+esc(t.event)+' · '+esc(t.detail)).join('\\n')}</pre>
      <button onclick="cancelRun('${j.run_id}')">Kill switch (cancel run)</button>
      <small id="cancel-${j.run_id}"></small></div>`;
   window.scrollTo(0, document.body.scrollHeight);

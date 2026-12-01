@@ -52,6 +52,15 @@ AGENT_TOOLS: dict[str, frozenset[Action]] = {
 }
 
 
+# Signals that always escalate, whatever the weighted total says.
+# (Enforced as a floor in Policy.score — see there for the rationale.)
+ALWAYS_ESCALATE: frozenset[str] = frozenset({
+    "protected_path_touched",
+    "destructive_pattern",
+    "test_failure",
+})
+
+
 @dataclass
 class Signal:
     """One piece of deterministic evidence about a PR."""
@@ -109,7 +118,16 @@ class Policy:
         )
 
     def score(self, signals: list[Signal]) -> PolicyDecision:
-        """Deterministic scoring. No LLM involved, ever."""
+        """Deterministic scoring. No LLM involved, ever.
+
+        The risk score is the weighted sum (clamped to 100). On top of the
+        thresholds, three signals ALWAYS escalate, whatever the total says
+        — that is the documented intent (policy.yaml): a protected-path
+        touch, a destructive pattern, or a failing test run must never
+        auto-fix. Without this floor a lone ``rm -rf`` (weight 35) or a
+        lone failing test run (weight 25) would score under the 40
+        escalate threshold and get ALLOW_FIX.
+        """
         total = 0
         reasons: list[str] = []
         for sig in signals:
@@ -123,6 +141,12 @@ class Policy:
             verdict = Verdict.ESCALATE
         else:
             verdict = Verdict.ALLOW_FIX
+        if verdict is Verdict.ALLOW_FIX and any(
+            s.name in ALWAYS_ESCALATE for s in signals
+        ):
+            verdict = Verdict.ESCALATE
+            reasons.append("policy floor: protected path / destructive "
+                           "pattern / test failure always escalates")
         return PolicyDecision(
             verdict=verdict,
             risk_score=total,

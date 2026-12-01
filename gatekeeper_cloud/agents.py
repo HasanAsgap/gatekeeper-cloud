@@ -15,10 +15,14 @@ its output is validated; on any failure the run escalates by default.
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 
 from .messages import AgentStep
 from .policy import Policy, Signal
 from .tools import parse_diff, run_fixture_tests, scan_injection, scan_secrets
+
+# Largest diff the assessor scans (bytes). Matches parse_diff's own cap.
+MAX_DIFF_BYTES = 1_000_000
 
 _AUTH_REMOVED_RES = [
     re.compile(r"verify_password"),
@@ -60,9 +64,18 @@ class RiskAssessor:
         self.policy = policy
 
     def assess(self, title: str, diff: str) -> tuple[list[Signal], list[AgentStep]]:
+        trace: list[AgentStep] = []
+        if len(diff.encode("utf-8", "ignore")) > MAX_DIFF_BYTES:
+            # Oversized input: scan only the first 1 MiB. Without the cap a
+            # multi-MB paste would make the per-line regex scans crawl, and
+            # the rest of the pipeline only ever sees the truncated text.
+            diff = diff.encode("utf-8", "ignore")[:MAX_DIFF_BYTES].decode(
+                "utf-8", "ignore")
+            trace.append(AgentStep(agent="risk_assessor", event="diff_truncated",
+                                   detail=f"input capped at {MAX_DIFF_BYTES} bytes"))
         stats = parse_diff(diff)
         signals: list[Signal] = []
-        trace: list[AgentStep] = [
+        trace: list[AgentStep] = trace + [
             AgentStep(agent="risk_assessor", event="diff_parsed",
                       detail=f"{stats.file_count} files, {stats.changed_lines} changed lines")
         ]
@@ -128,11 +141,17 @@ class RiskAssessor:
 class TestRunnerAgent:
     """Runs fixture-owned tests in the sandbox. Never runs PR code."""
 
-    def run(self, test_command: list[str] | None) -> tuple[Signal | None, AgentStep, bool | None]:
+    def run(self, test_command: list[str] | None,
+            should_stop: Callable[[], bool] | None = None
+            ) -> tuple[Signal | None, AgentStep, bool | None]:
         if not test_command:
             return None, AgentStep(agent="test_runner", event="skipped",
                                    detail="no fixture test command; PR code is never executed"), None
-        result = run_fixture_tests(test_command)
+        result = run_fixture_tests(test_command, should_stop=should_stop)
+        if result.cancelled:
+            step = AgentStep(agent="test_runner", event="cancelled",
+                             detail="killed by kill switch mid-run")
+            return None, step, None
         if result.timed_out:
             step = AgentStep(agent="test_runner", event="timed_out", detail=result.note)
             return Signal("test_failure", "fixture tests timed out"), step, False

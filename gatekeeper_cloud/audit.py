@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import time
 import uuid
 
@@ -19,12 +20,19 @@ def new_run_id() -> str:
     return uuid.uuid4().hex[:12]
 
 
+# Run ids are server-generated hex. Reject anything else so a crafted id
+# can never escape the runs directory (../ traversal) via the API.
+_RUN_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+
+
 def runs_dir() -> str:
     return os.environ.get("GATEKEEPER_RUNS_DIR", "./runs")
 
 
 class AuditTrail:
     def __init__(self, run_id: str) -> None:
+        if not _RUN_ID_RE.match(run_id):
+            raise ValueError(f"invalid run id: {run_id!r}")
         self.run_id = run_id
         self.path = os.path.join(runs_dir(), f"{run_id}.jsonl")
         os.makedirs(runs_dir(), exist_ok=True)

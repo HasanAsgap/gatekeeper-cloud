@@ -3,11 +3,13 @@
 Two modes, always labelled honestly on the dashboard:
   stub — deterministic template text. No API key, no cost, no LLM involved.
          This is the default and what the hosted demo runs.
-  live — calls an LLM API (Anthropic or Gemini) with the server's own key
-         to rewrite the summary in prose. The verdict, score and reasons
-         are computed deterministically BEFORE the call and passed in as
-         facts; the model only rephrases. On any failure (no key, timeout,
-         bad output) we fall back to the stub text and note it.
+  live — calls the Anthropic API with the server's own key to rewrite the
+         summary in prose. (Gemini is mentioned in the config table as a
+         future option but is NOT wired in yet — only Anthropic.) The
+         verdict, score and reasons are computed deterministically BEFORE
+         the call and passed in as facts; the model only rephrases. On any
+         failure (no key, timeout, bad output) we fall back to the stub
+         text and note it.
 
 Live mode requires GATEKEEPER_LLM_MODE=live AND GATEKEEPER_LLM_MODEL set
 AND the matching API key in the server environment. Keys are never read
