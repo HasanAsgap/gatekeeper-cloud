@@ -88,8 +88,6 @@ _CODE_DANGER_RES: list[tuple[str, re.Pattern[str]]] = [
 
 _BRACKETS = {"(": ")", "[": "]", "{": "}"}
 _CLOSERS = {")", "]", "}"}
-_PY_BLOCK_HDR_RE = re.compile(r"^\s*(?:async\s+)?(?:def|class|if|elif|else|for|while|try|except|finally|with)\b")
-
 
 def _meaningful_findings(items: object) -> list[str]:
     """Keep only real LLM findings; drop placeholder strings.
@@ -206,6 +204,7 @@ def _check_python_chunk(lines: list[str]) -> str | None:
     snippet = textwrap.dedent("\n".join(lines))
     # Unclosed bracket at the end means the statement continues past a
     # blank line (e.g. a multi-line call) — not a complete statement.
+    # A closer with an empty stack is a fragment continuation.
     try:
         stack: list[str] = []
         for tok in tokenize.generate_tokens(io.StringIO(snippet).readline):
@@ -213,14 +212,33 @@ def _check_python_chunk(lines: list[str]) -> str | None:
                 if tok.string in _BRACKETS:
                     stack.append(tok.string)
                 elif tok.string in _CLOSERS:
-                    if stack and _BRACKETS[stack[-1]] == tok.string:
+                    if not stack:
+                        continue  # fragment continuation — opener is in context
+                    if _BRACKETS[stack[-1]] == tok.string:
                         stack.pop()
                     else:
                         return f"unmatched closing '{tok.string}' in Python code"
     except (tokenize.TokenError, IndentationError):
         pass
     if stack:
-        return None
+        # Unclosed bracket at the end usually means the statement continues
+        # past a blank line (multi-line call) or the hunk was cut
+        # mid-expression — but a genuinely malformed header (e.g. `def
+        # broken(:`) leaves the same trace. Let ast.parse tell them apart:
+        # only "never closed"/EOF errors mean continuation; any other
+        # syntax error is real and must be flagged.
+        try:
+            ast.parse(snippet)
+            return None
+        except SyntaxError as exc:
+            if exc.msg in (
+                "'(' was never closed",
+                "'[' was never closed",
+                "'{' was never closed",
+                "unexpected EOF while parsing",
+            ):
+                return None
+            return f"Python syntax error: {exc.msg}"
     try:
         ast.parse(snippet)
         return None
@@ -237,8 +255,11 @@ def _check_python_chunk(lines: list[str]) -> str | None:
                     return f"malformed Python declaration: {no_comment.strip()[:80]}"
                 if not no_comment.endswith(":") and not no_comment.endswith(("\\", ",", "(")):
                     return f"missing ':' in Python header: {no_comment.strip()[:80]}"
-        # If the snippet contains a top-level def/class or fails on a non-continuation line, flag it.
-        if any(_PY_BLOCK_HDR_RE.match(ln) for ln in code_lines) or exc.msg not in (
+        # "unexpected indent" / "expected an indented block" are the classic
+        # symptoms of a fragment (added lines without their context lines,
+        # e.g. a body line whose `try:` is unchanged context) — never flag
+        # on those alone. Other messages still flag.
+        if exc.msg not in (
             "unexpected indent",
             "expected an indented block",
         ):
@@ -262,6 +283,10 @@ def _check_python_syntax(added_lines: list[str]) -> str | None:
     snippet = textwrap.dedent("\n".join(added_lines))
 
     # 1. Tokenize bracket balance — comments and string literals (like ":)") are ignored!
+    # A closer with an empty stack is a fragment continuation (its opener
+    # lives in unchanged context lines), and an unclosed bracket at EOF is
+    # a cut-off expression — neither proves broken code. Only a mismatched
+    # closer is definite.
     stack: list[str] = []
     try:
         for tok in tokenize.generate_tokens(io.StringIO(snippet).readline):
@@ -269,17 +294,20 @@ def _check_python_syntax(added_lines: list[str]) -> str | None:
                 if tok.string in _BRACKETS:
                     stack.append(tok.string)
                 elif tok.string in _CLOSERS:
-                    if stack and _BRACKETS[stack[-1]] == tok.string:
+                    if not stack:
+                        continue  # fragment continuation — opener is in context
+                    if _BRACKETS[stack[-1]] == tok.string:
                         stack.pop()
                     else:
                         return f"unmatched closing '{tok.string}' in Python code"
-    except tokenize.TokenError as exc:
-        return f"Python token error: {exc.args[0]}"
+    except tokenize.TokenError:
+        # Unbalanced at EOF (cut-off fragment) — chunk checks below decide.
+        pass
     except IndentationError:
         pass  # partial indented diff hunk — checked below
 
-    if stack:
-        return f"unclosed bracket '{stack[-1]}' in Python code"
+    # NOTE: a non-empty stack here means the snippet ends mid-expression
+    # (fragment cut-off), not broken code — do not flag it.
 
     # 2. ast.parse per blank-line-separated chunk (see _check_python_chunk).
     for chunk in _split_blank_line_chunks(added_lines):
@@ -434,8 +462,11 @@ class RiskAssessor:
                     detail=f"{scope}: {finding.context}",
                 ))
 
-        # 2. Prompt-injection scanning across PR title, body, AND full diff.
-        for scope, text in (("PR title", title), ("PR body", body), ("diff", diff)):
+        # 2. Prompt-injection scanning across PR title, body, AND added diff
+        # lines only — removed lines are old content being deleted, not new
+        # steering text: scanning them false-BLOCKed our own first PR for
+        # removing the scanner's own marker regex (dogfood PR #1).
+        for scope, text in (("PR title", title), ("PR body", body), ("added diff", added)):
             if not text:
                 continue
             for finding in scan_injection(text):

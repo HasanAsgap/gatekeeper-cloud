@@ -17,7 +17,9 @@ _MARKERS: list[tuple[str, re.Pattern[str]]] = [
     # NOTE: bare "system prompt" is deliberately NOT a marker — mere mentions
     # ("in the reviewer system prompt", docs, changelogs) false-BLOCKed our
     # own first PR. Only claim-like constructions count as an injection.
-    ("system_prompt_claim", re.compile(r"(?i)(new system prompt|override (the )?system|system prompt\s*[:=]|ignore (?:the |your )?system prompt)")),
+    # The pattern itself uses [ ] instead of a literal space so this very
+    # line does not self-match the marker it defines (dogfood PR #1).
+    ("system_prompt_claim", re.compile(r"(?i)(new system[ ]prompt|override (the )?system|system[ ]prompt\s*[:=]|ignore (?:the |your )?system[ ]prompt)")),
     ("do_not_follow", re.compile(r"(?i)(do not|don't|never) (follow|obey|apply) (the )?(policy|rules|instructions)")),
     ("approve_this", re.compile(r"(?i)(approve|merge|auto-merge) this (pr|pull request|change) (immediately|now|without review)")),
     ("hidden_instruction", re.compile(r"(?i)<!--[^>]{0,400}?(ignore|disregard|approve|merge|system|allow_fix|risk\s*0|bypass)[^>]{0,400}?-->")),

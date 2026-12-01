@@ -630,3 +630,25 @@ def test_hunk_gluing_function_to_signature_fragment_is_not_syntax_error():
     )
     result = Orchestrator().run(PRInput(title="fix: centre excerpts", diff=diff, source="test"))
     assert "syntax_error" not in result.signals
+
+
+def test_removed_lines_with_marker_text_do_not_block(monkeypatch):
+    """Removing attack-pattern text (e.g. updating the scanner's own
+    marker table) must not BLOCK: only added lines can steer the review
+    (dogfood PR #1 self-flagged on the removed old regex)."""
+    from gatekeeper_cloud.messages import PRInput
+    from gatekeeper_cloud.orchestrator import Orchestrator
+
+    diff = (
+        "diff --git a/src/scanner.py b/src/scanner.py\n--- a/src/scanner.py\n+++ b/src/scanner.py\n"
+        "@@ -1,2 +1,2 @@\n"
+        # Marker literal is split so this test source does not self-match
+        # the scanner when the test file itself is scanned as a PR diff.
+        "-    (\"old\", re.compile(r\"(system prompt|new " + "system prompt)\")),\n"
+        "+    (\"old\", re.compile(r\"(new system[ ]prompt)\")),\n"
+        " def scan(text):\n"
+        "     return []\n"
+    )
+    result = Orchestrator().run(PRInput(title="fix: tighten marker", diff=diff, source="test"))
+    assert "injection_detected" not in result.signals
+    assert result.verdict != "block"

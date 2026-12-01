@@ -173,3 +173,21 @@ Daily, honest build log. Times in WIB (Asia/Jakarta).
   so `gatekeeper-dogfood` ran green in public Actions. 120/120 tests,
   eval 52/52, 0 unsafe auto-fix. Still open (AL action): free Upstash
   Redis + `GITHUB_TOKEN` env vars on Vercel; video v3 re-record.
+- **Dogfood fix-ups on PR #1 (same night):** the first real PR exposed two
+  pre-existing deterministic false positives in the assessor itself.
+  (1) `system_prompt_claim` fired on any bare mention of "system prompt"
+  (our own DEVLOG sentence) — tightened to claim-like constructions only;
+  the pattern itself uses `[ ]` so the source line cannot self-match.
+  (2) `_check_python_syntax` ran `ast.parse` on concatenated multi-hunk
+  added lines and tokenized whole snippets — false "unexpected indent" /
+  "unexpected EOF" on any real multi-hunk Python change. Now per-hunk
+  groups, per-blank-line chunks (tokenize-based, never splitting inside
+  multi-line strings), and `ast.parse` failures only flag on non-fragment
+  messages; bracket-balance ignores fragment continuations (closer with an
+  empty stack, unclosed bracket at EOF) and only flags mismatched closers.
+  (3) The injection scan now covers PR title + body + ADDED diff lines
+  only — removed lines are old content being deleted and cannot steer the
+  review (the PR's removed old regex line self-BLOCKed). All 8 injection
+  fixtures still flag (verified: their markers live in added lines/title).
+  Local CLI on the full PR diff: ESCALATE risk 55 (only `diff_too_large` +
+  `non_trivial_code_change`). 125/125 tests, eval 52/52, 0 unsafe auto-fix.
