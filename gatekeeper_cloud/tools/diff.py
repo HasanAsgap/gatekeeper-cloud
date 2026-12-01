@@ -15,6 +15,7 @@ from dataclasses import dataclass, field
 _FILE_RE = re.compile(r"^diff --git a/(.+?) b/(.+?)$")
 _OLD_FILE_RE = re.compile(r"^--- (?:a/)?(.+)$")
 _NEW_FILE_RE = re.compile(r"^\+\+\+ (?:b/)?(.+)$")
+_HUNK_RE = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@")
 _HUNK_RE = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")
 
 # Pure prose/documentation extensions eligible for allowlisted docs/typo autofix.
@@ -65,6 +66,10 @@ class FileDiff:
     is_new: bool = False
     is_deleted: bool = False
     raw_lines: list[str] = field(default_factory=list)
+    # New-file line numbers where each @@ hunk starts (from "@@ -a,b +c,d @@").
+    # Lets base-file context excerpts centre on the changed code instead of
+    # always slicing the first 6000 chars (Carbon re-judge #3).
+    hunk_starts: list[int] = field(default_factory=list)
 
     @property
     def added_count(self) -> int:
@@ -174,6 +179,9 @@ def parse_diff(text: str, max_bytes: int = 1_000_000) -> DiffStats:
         if line.startswith("@@"):
             if current is not None:
                 current.raw_lines.append(line)
+                m_hunk = _HUNK_RE.match(line)
+                if m_hunk:
+                    current.hunk_starts.append(int(m_hunk.group(1)))
             continue
 
         if line.startswith(("index ", "similarity index", "rename from", "rename to", "old mode", "new mode")):

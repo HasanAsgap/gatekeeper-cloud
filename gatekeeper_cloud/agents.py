@@ -1097,6 +1097,22 @@ def _apply_fixes_to_diff(diff: str, fixes: list[dict[str, str]]) -> str:
     return "\n".join(out_lines).rstrip("\n") + "\n"
 
 
+def _describe_cleanup_fix(x: dict[str, str]) -> str:
+    """Render one hygiene fix so old/new are never visually identical.
+
+    Previously ``.strip()`` hid trailing whitespace, so a trailing-space
+    fix read as ``'...dates.' -> '...dates.'`` (Carbon re-judge #4).
+    Keep line endings out, but count removed trailing spaces explicitly.
+    """
+    old = x["old"].rstrip("\r\n")
+    new = x["new"].rstrip("\r\n")
+    old_disp = old[:60]
+    trailing = len(old) - len(old.rstrip())
+    if trailing:
+        old_disp += f" <{trailing} trailing space(s) removed>"
+    return f"{x['path']}: {x['kind']} — '{old_disp}' -> '{new[:60]}'"
+
+
 class SafeFixer:
     """Generates and deterministically validates a real unified-diff patch proposal.
 
@@ -1140,11 +1156,7 @@ class SafeFixer:
             patch_text = _apply_fixes_to_diff(diff, fixes)
             ok, report = validate_patch(patch_text, self.policy, allowed_paths)
             report["source"] = "deterministic_cleanup"
-            report["cleanup_fixes"] = [
-                f"{x['path']}: {x['kind']} — "
-                f"'{x['old'].strip()[:60]}' -> '{x['new'].strip()[:60]}'"
-                for x in fixes
-            ]
+            report["cleanup_fixes"] = [_describe_cleanup_fix(x) for x in fixes]
             if not ok:
                 return (
                     False,

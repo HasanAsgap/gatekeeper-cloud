@@ -97,3 +97,14 @@ def test_sandbox_reports_failing_command():
     result = run_fixture_tests(["python3", "-c", "raise SystemExit(1)"])
     assert not result.passed
     assert result.returncode == 1
+
+
+def test_parse_diff_records_hunk_starts():
+    diff = (
+        "diff --git a/src/app.py b/src/app.py\n--- a/src/app.py\n+++ b/src/app.py\n"
+        "@@ -10,3 +10,4 @@ def price(x):\n context\n-old\n+new\n"
+        "@@ -120,2 +121,2 @@ def payout(u):\n-old2\n+new2\n"
+    )
+    stats = parse_diff(diff)
+    assert len(stats.files) == 1
+    assert stats.files[0].hunk_starts == [10, 121]
