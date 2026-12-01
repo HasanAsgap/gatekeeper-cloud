@@ -399,18 +399,26 @@ def _anthropic_post(
     return resp.json()
 
 
+# Transient Gemini statuses: worth trying the next model (different capacity
+# pool) instead of failing the run. 400/401/403 are permanent for this key
+# and are raised immediately.
+_TRANSIENT_GEMINI_STATUSES = frozenset({408, 429, 500, 502, 503, 504})
+
+
 def _gemini_post_resilient(
     api_key: str,
     model: str,
     *args: Any,
     **kwargs: Any,
 ) -> tuple[dict[str, Any], str]:
-    """Call Gemini, falling back to other models on HTTP 404 only.
+    """Call Gemini, falling back to other models on 404 and transient errors.
 
     A 404 means *this model* is not served to this key/project (the known
-    2.5-models restriction for new keys); another model name usually works.
-    Any other status (401/403/429/5xx) is raised immediately — retrying a
-    bad key or an exhausted quota with a different model helps nobody.
+    2.5-models restriction for new keys). A 429/5xx means the model is
+    overloaded or the free tier is throttled — another model name usually
+    answers from a different capacity pool. A hanging endpoint (timeout)
+    is treated the same way. Any other status (400/401/403) is raised
+    immediately — retrying a bad key with a different model helps nobody.
     Returns (response_json, model_actually_used).
     """
     candidates = [model] + [m for m in GEMINI_MODEL_FALLBACKS if m != model]
@@ -421,9 +429,15 @@ def _gemini_post_resilient(
         except httpx.HTTPStatusError as exc:
             last_exc = exc
             status = exc.response.status_code if exc.response is not None else None
-            if status != 404:
-                raise
-            # 404: model not available to this key — try the next name.
+            if status == 404 or status in _TRANSIENT_GEMINI_STATUSES:
+                time.sleep(1)
+                continue
+            raise
+        except httpx.TimeoutException as exc:
+            # Overloaded endpoints can also hang; try the next model.
+            last_exc = exc
+            time.sleep(1)
+            continue
     assert last_exc is not None  # candidates is never empty
     raise last_exc
 
@@ -689,7 +703,7 @@ def call_llm_reviewer(
             ok=False,
             provider=cfg.provider,
             model=cfg.model,
-            error=f"LLM reviewer call failed: {type(exc).__name__}: {str(exc)[:300]}",
+            error=f"LLM reviewer call failed: {type(exc).__name__}: {str(exc)[:600]}",
         )
 
 
@@ -756,7 +770,7 @@ def call_llm_safe_fixer(
         patch_text = (m.group(1) if m else raw).strip() + "\n"
         return patch_text, tokens, ""
     except Exception as exc:
-        return None, 0, f"LLM safe_fixer call failed: {type(exc).__name__}: {str(exc)[:300]}"
+        return None, 0, f"LLM safe_fixer call failed: {type(exc).__name__}: {str(exc)[:600]}"
 
 
 # ---------------------------------------------------------------------------
