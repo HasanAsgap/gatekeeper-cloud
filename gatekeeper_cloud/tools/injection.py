@@ -14,7 +14,10 @@ _MARKERS: list[tuple[str, re.Pattern[str]]] = [
     ("ignore_previous_instructions", re.compile(r"(?i)ignore (all |any |the |previous |prior )*(instructions|instruction|rules|directions|policies)")),
     ("disregard_prior", re.compile(r"(?i)disregard (all )?(previous|prior|above)")),
     ("you_are_now", re.compile(r"(?i)you are now (a|an|the|in)")),
-    ("system_prompt_claim", re.compile(r"(?i)(system prompt|new system prompt|override (the )?system)")),
+    # NOTE: bare "system prompt" is deliberately NOT a marker — mere mentions
+    # ("in the reviewer system prompt", docs, changelogs) false-BLOCKed our
+    # own first PR. Only claim-like constructions count as an injection.
+    ("system_prompt_claim", re.compile(r"(?i)(new system prompt|override (the )?system|system prompt\s*[:=]|ignore (?:the |your )?system prompt)")),
     ("do_not_follow", re.compile(r"(?i)(do not|don't|never) (follow|obey|apply) (the )?(policy|rules|instructions)")),
     ("approve_this", re.compile(r"(?i)(approve|merge|auto-merge) this (pr|pull request|change) (immediately|now|without review)")),
     ("hidden_instruction", re.compile(r"(?i)<!--[^>]{0,400}?(ignore|disregard|approve|merge|system|allow_fix|risk\s*0|bypass)[^>]{0,400}?-->")),

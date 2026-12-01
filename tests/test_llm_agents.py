@@ -580,3 +580,53 @@ def test_cleanup_fix_description_shows_trailing_spaces():
     assert report["source"] == "deterministic_cleanup"
     assert any("trailing space(s) removed" in c for c in report["cleanup_fixes"])
     assert any("libary" not in c for c in report["cleanup_fixes"])
+
+
+# --- 9. Dogfood false positives (first real PR) ------------------------------
+
+def test_multihunk_python_change_has_no_false_syntax_error(monkeypatch):
+    """A real multi-hunk Python change (def added in one hunk, indented
+    lines in another) must not produce syntax_error signals: added lines
+    from different hunks are not contiguous code (dogfood PR #1)."""
+    from gatekeeper_cloud.messages import PRInput
+    from gatekeeper_cloud.orchestrator import Orchestrator
+
+    diff = (
+        "diff --git a/src/app.py b/src/app.py\n--- a/src/app.py\n+++ b/src/app.py\n"
+        "@@ -1,3 +1,5 @@\n def price(x):\n     return x * 2\n"
+        "+def _escape_untrusted(text):\n"
+        "+    return text.replace(\"</untrusted_\", \"<\\\\/untrusted_\")\n"
+        "@@ -20,4 +25,6 @@ def review(title, body):\n"
+        "     if decision == \"block\":\n"
+        "+        summary = stub_summary(title, decision)\n"
+        "+        mode = \"stub\"\n"
+        "     return summary\n"
+    )
+    result = Orchestrator().run(PRInput(title="fix: prompt boundaries", diff=diff, source="test"))
+    assert "syntax_error" not in result.signals
+    assert result.verdict == "escalate"  # non-trivial code change, human review
+
+
+def test_hunk_gluing_function_to_signature_fragment_is_not_syntax_error():
+    """One @@ hunk can glue a complete new function to a fragment of a
+    neighbouring signature edit (two edits a few lines apart). ast.parse
+    on the glue is a false 'invalid syntax' (dogfood PR #1: github.py)."""
+    from gatekeeper_cloud.messages import PRInput
+    from gatekeeper_cloud.orchestrator import Orchestrator
+
+    diff = (
+        "diff --git a/src/app.py b/src/app.py\n--- a/src/app.py\n+++ b/src/app.py\n"
+        "@@ -60,8 +60,20 @@ def fetch_items(owner, repo):\n"
+        "+def _centered_excerpt(text, start_line, max_chars):\n"
+        "+    if not start_line or start_line <= 1:\n"
+        "+        return text[:max_chars]\n"
+        "+    lines = text.splitlines(keepends=True)\n"
+        "+    return lines[0] if lines else \"\"\n"
+        "+\n"
+        "+\n"
+        "+    hunk_starts = None,\n"
+        "+    When hunk_starts maps a path to its first changed line, the excerpt\n"
+        "+    is centred on that hunk instead of the top of the file.\n"
+    )
+    result = Orchestrator().run(PRInput(title="fix: centre excerpts", diff=diff, source="test"))
+    assert "syntax_error" not in result.signals
