@@ -1,0 +1,25 @@
+# Uptime check for the live demo (judging Dec 8–12 must never go dark).
+# Pings /healthz every 3 hours; the job fails (and notifies via the
+# Actions badge) if the demo is down or slow. Vercel Hobby does not sleep
+# on idle, but this catches deploy breakage and upstream outages.
+name: uptime
+
+on:
+  schedule:
+    - cron: "0 */3 * * *"
+  workflow_dispatch:
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ping live demo /healthz
+        run: |
+          code=$(curl -s -o /dev/null -w "%{http_code}" --max-time 60 https://gatekeeper-cloud.vercel.app/healthz)
+          echo "healthz HTTP $code"
+          test "$code" = "200"
+      - name: Ping dashboard
+        run: |
+          code=$(curl -s -o /dev/null -w "%{http_code}" --max-time 60 https://gatekeeper-cloud.vercel.app/)
+          echo "dashboard HTTP $code"
+          test "$code" = "200"

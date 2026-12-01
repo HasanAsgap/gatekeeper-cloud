@@ -15,6 +15,8 @@ Hobby $0, deployed Dec 1, 2026, 15:17 WIB — no card, no payment). Try
 `/healthz` for liveness, or run a fixture PR from the dashboard — no tokens,
 no signup.
 
+[![uptime](https://github.com/HasanAsgap/gatekeeper-cloud/actions/workflows/uptime.yml/badge.svg)](https://github.com/HasanAsgap/gatekeeper-cloud/actions/workflows/uptime.yml)
+
 > **Sprint honesty statement.** All application code, agent prompts, and agent
 > logic in this repository were written during the Zyrelyx sprint window,
 > **Dec 1, 2026 12:00 WIB (00:00 EST) – Dec 7, 2026**. Nothing was copied from
