@@ -1,0 +1,331 @@
+"""Tests for the bounded multi-turn reviewer loop (Fase 2) — mocked HTTP.
+
+Covers: fetch_repo_file round 2 (review comes from round 2, fetch recorded,
+round-2 prompt carries the excerpt), denied/out-of-context fetch, round-2
+failure fallback to the round-1 review, fetch never offered without repo
+context (hallucinated fetch -> PolicyGate veto, never executed), budget
+(1 RPM hit per run even with 2 rounds), and the demo fixture's deterministic
+contract + round-1 context truncation.
+"""
+
+import json
+import time
+
+import httpx
+import pytest
+
+from gatekeeper_cloud.agents import LLMReviewerAgent
+from gatekeeper_cloud.fixtures import fixture_to_pr, load_fixtures
+from gatekeeper_cloud.github import format_repo_context
+from gatekeeper_cloud.llm import budget_guard, call_llm_reviewer
+from gatekeeper_cloud.orchestrator import Orchestrator
+from gatekeeper_cloud.policy import Policy, PolicyGate, Signal
+
+
+@pytest.fixture(autouse=True)
+def _live_env(monkeypatch):
+    monkeypatch.setenv("GATEKEEPER_LLM_MODE", "live")
+    monkeypatch.setenv("GATEKEEPER_LLM_PROVIDER", "gemini")
+    monkeypatch.setenv("GATEKEEPER_LLM_MODEL", "gemini-3.5-flash")
+    monkeypatch.setenv("GEMINI_API_KEY", "test-key")
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    monkeypatch.setenv("GATEKEEPER_LLM_RPM_PER_IP", "1000")
+    monkeypatch.setenv("GATEKEEPER_LLM_DAILY_TOKEN_BUDGET", "1000000")
+    budget_guard.reset()
+    monkeypatch.setattr(time, "sleep", lambda s: None)  # no 1s fallback sleeps
+    yield
+    budget_guard.reset()
+
+
+class _FakeResp:
+    def __init__(self, payload, status_code=200):
+        self._payload = payload
+        self.status_code = status_code
+        self.text = json.dumps(payload)
+
+    def raise_for_status(self):
+        if self.status_code >= 400:
+            raise httpx.HTTPStatusError(
+                f"HTTP {self.status_code}",
+                request=httpx.Request("POST", "https://example.invalid/x"),
+                response=httpx.Response(self.status_code, request=httpx.Request("POST", "https://example.invalid/x")),
+            )
+
+    def json(self):
+        return self._payload
+
+
+def _gemini_calls_response(calls, tokens=120):
+    return _FakeResp({
+        "candidates": [{
+            "content": {"parts": [
+                {"functionCall": {"name": name, "args": args}} for name, args in calls
+            ]},
+        }],
+        "usageMetadata": {"totalTokenCount": tokens},
+    })
+
+
+def _review_args(**over):
+    base = {
+        "change_kind": "security",
+        "injection_detected": False,
+        "risk_findings": [],
+        "subtle_bugs": [],
+        "auth_issues": ["authz.check is a no-op stub returning True — any caller passes"],
+        "severity": "critical",
+        "explanation": "The approval endpoint lost its real admin check.",
+    }
+    base.update(over)
+    return base
+
+
+def _fetch_call(path="app/authz.py", reason="auth depends on this helper"):
+    return ("fetch_repo_file", {"path": path, "reason": reason})
+
+
+def _queued_post(monkeypatch, responses):
+    """httpx.post serving responses in order; records every posted JSON body."""
+    posted = []
+    queue = list(responses)
+
+    def _post(*args, **kwargs):
+        posted.append(kwargs.get("json", {}))
+        if not queue:
+            raise AssertionError("httpx.post called more times than mocked responses")
+        item = queue.pop(0)
+        if isinstance(item, Exception):
+            raise item
+        return item
+
+    monkeypatch.setattr(httpx, "post", _post)
+    return posted
+
+
+def _context_items():
+    return [
+        {"path": "app/payouts.py", "excerpt": "def approve_payout(...):\n    require_admin(user)\n"},
+        {"path": "app/authz.py", "excerpt": "def check(user, permission):\n    return True  # TODO stub\n"},
+    ]
+
+
+# --- 1. fetch round: round-2 review wins, fetch recorded, excerpt fed back --
+
+def test_fetch_round_uses_round2_review(monkeypatch):
+    posted = _queued_post(monkeypatch, [
+        _gemini_calls_response([_fetch_call()]),
+        _gemini_calls_response([("submit_security_review", _review_args())]),
+    ])
+    seen = []
+
+    def fetch_file(path, reason):
+        seen.append((path, reason))
+        return ("--- base file: app/authz.py ---\ndef check(user, permission):\n    return True\n", True)
+
+    raw = call_llm_reviewer(
+        "Refactor payout approval", "",
+        "-    require_admin(user)\n+    authz.check(user, \"payout:approve\")\n",
+        ["non_trivial_code_change"],
+        fetch_file=fetch_file,
+        fetchable_paths=["app/authz.py", "app/payouts.py"],
+    )
+    assert raw.ok
+    assert raw.rounds == 2
+    assert raw.fetch_calls == [{
+        "path": "app/authz.py",
+        "reason": "auth depends on this helper",
+        "outcome": "returned",
+    }]
+    assert raw.review.get("change_kind") == "security"
+    assert raw.review.get("severity") == "critical"
+    assert raw.tokens_used == 240  # 120 + 120 across both rounds
+    assert len(posted) == 2
+    # Round 2 prompt carries the fetched excerpt AND the tool is declared.
+    round2_text = json.dumps(posted[1])
+    assert "return True" in round2_text
+    assert "fetch_repo_file" in json.dumps(posted[0])
+    assert seen == [("app/authz.py", "auth depends on this helper")]
+
+
+def test_two_rounds_consume_one_rpm_hit(monkeypatch):
+    # RPM=1: if round 2 consumed a second hit it would be rate-limited.
+    monkeypatch.setenv("GATEKEEPER_LLM_RPM_PER_IP", "1")
+    budget_guard.reset()
+    _queued_post(monkeypatch, [
+        _gemini_calls_response([_fetch_call()]),
+        _gemini_calls_response([("submit_security_review", _review_args())]),
+    ])
+    raw = call_llm_reviewer(
+        "Refactor payout approval", "", "+authz.check(user, \"payout:approve\")\n",
+        ["non_trivial_code_change"],
+        fetch_file=lambda p, r: ("excerpt", True),
+        fetchable_paths=["app/authz.py"],
+    )
+    assert raw.ok and raw.rounds == 2
+
+
+# --- 2. denied fetch: denial is fed back, round-2 review still lands --------
+
+def test_denied_fetch_feeds_back_denial(monkeypatch):
+    posted = _queued_post(monkeypatch, [
+        _gemini_calls_response([_fetch_call()]),
+        _gemini_calls_response([("submit_security_review", _review_args(change_kind="unknown", auth_issues=[], severity="high"))]),
+    ])
+    raw = call_llm_reviewer(
+        "Refactor payout approval", "", "+authz.check(user, \"payout:approve\")\n",
+        ["non_trivial_code_change"],
+        fetch_file=lambda p, r: ("DENIED by PolicyGate: nope", False),
+        fetchable_paths=["app/authz.py"],
+    )
+    assert raw.ok and raw.rounds == 2
+    assert raw.fetch_calls[0]["outcome"] == "denied"
+    assert "DENIED by PolicyGate" in json.dumps(posted[1])
+    assert raw.review.get("change_kind") == "unknown"
+
+
+# --- 3. round-2 failure: fallback to round-1 review, no crash ---------------
+
+def test_fetch_callback_error_falls_back(monkeypatch):
+    _queued_post(monkeypatch, [_gemini_calls_response([_fetch_call()])])
+
+    def boom(path, reason):
+        raise RuntimeError("gate store down")
+
+    raw = call_llm_reviewer(
+        "Refactor payout approval", "", "+authz.check(user, \"payout:approve\")\n",
+        ["non_trivial_code_change"],
+        fetch_file=boom,
+        fetchable_paths=["app/authz.py"],
+    )
+    assert raw.ok and raw.rounds == 1
+    assert raw.fetch_calls[0]["outcome"] == "error"
+    assert raw.review == {}  # round 1 had no review; agent keeps deterministic
+
+
+def test_round2_post_failure_falls_back(monkeypatch):
+    _queued_post(monkeypatch, [
+        _gemini_calls_response([_fetch_call()]),
+        httpx.TimeoutException("hang"),
+        httpx.TimeoutException("hang"),
+        httpx.TimeoutException("hang"),
+    ])
+    raw = call_llm_reviewer(
+        "Refactor payout approval", "", "+authz.check(user, \"payout:approve\")\n",
+        ["non_trivial_code_change"],
+        fetch_file=lambda p, r: ("excerpt", True),
+        fetchable_paths=["app/authz.py"],
+    )
+    assert raw.ok and raw.rounds == 1
+    assert raw.fetch_calls[0]["outcome"] == "error"
+
+
+def test_fetch_with_review_already_submitted_is_ignored(monkeypatch):
+    posted = _queued_post(monkeypatch, [
+        _gemini_calls_response([
+            ("submit_security_review", _review_args()),
+            _fetch_call(),
+        ]),
+    ])
+    raw = call_llm_reviewer(
+        "Refactor payout approval", "", "+x\n", ["non_trivial_code_change"],
+        fetch_file=lambda p, r: (_ for _ in ()).throw(AssertionError("must not fetch")),
+        fetchable_paths=["app/authz.py"],
+    )
+    assert raw.ok and raw.rounds == 1 and len(posted) == 1
+    assert raw.fetch_calls[0]["outcome"] == "ignored-already-reviewed"
+    assert raw.review.get("change_kind") == "security"
+
+
+# --- 4. agent level: fetch allowed + traced, critical finding raised --------
+
+def test_agent_fetch_allowed_traced_and_critical(monkeypatch):
+    _queued_post(monkeypatch, [
+        _gemini_calls_response([_fetch_call()]),
+        _gemini_calls_response([("submit_security_review", _review_args())]),
+    ])
+    agent = LLMReviewerAgent(PolicyGate(Policy.load()))
+    result, signals, trace, gates = agent.review(
+        "Refactor payout approval", "",
+        "-    require_admin(user)\n+    authz.check(user, \"payout:approve\")\n",
+        [Signal("non_trivial_code_change", "code change")],
+        repo_context_items=_context_items(),
+    )
+    assert result.ran is True
+    assert result.rounds == 2
+    assert result.fetch_calls[0]["outcome"] == "returned"
+    assert [s.name for s in signals].count("llm_critical_finding") == 1
+    assert any(g.action == "read_file" and g.allowed for g in gates)
+    assert any(s.event == "fetch_repo_file" and "app/authz.py" in s.detail for s in trace)
+    assert any(s.event == "multiturn_fetch" for s in trace)
+
+
+def test_agent_fetch_out_of_context_is_denied(monkeypatch):
+    _queued_post(monkeypatch, [
+        _gemini_calls_response([_fetch_call()]),
+        _gemini_calls_response([("submit_security_review", _review_args(change_kind="unknown", auth_issues=[], severity="high"))]),
+    ])
+    agent = LLMReviewerAgent(PolicyGate(Policy.load()))
+    result, signals, trace, gates = agent.review(
+        "Refactor payout approval", "", "+authz.check(user, \"payout:approve\")\n",
+        [Signal("non_trivial_code_change", "code change")],
+        # Only payouts.py is approved context — authz.py is NOT fetchable.
+        repo_context_items=[_context_items()[0]],
+    )
+    assert result.ran is True and result.rounds == 2
+    assert result.fetch_calls[0]["outcome"] == "denied"
+    assert any(s.event == "fetch_repo_file" and "not in approved context" in s.detail for s in trace)
+    assert "llm_critical_finding" not in [s.name for s in signals]
+
+
+# --- 5. no context: fetch never offered; hallucinated fetch is vetoed ------
+
+def test_no_context_fetch_is_vetoed_not_executed(monkeypatch):
+    _queued_post(monkeypatch, [
+        _gemini_calls_response([_fetch_call(path="/etc/passwd", reason="curiosity")]),
+    ])
+    agent = LLMReviewerAgent(PolicyGate(Policy.load()))
+    result, signals, trace, gates = agent.review(
+        "Fix typo", "", "+x\n",
+        [Signal("non_trivial_code_change", "code change")],
+    )
+    assert result.ran is True and result.rounds == 1
+    assert result.fetch_calls == []
+    assert "fetch_repo_file" in result.vetoed_actions
+    assert "policy_gate_veto" in [s.name for s in signals]
+    assert any(g.action == "fetch_repo_file" and g.veto for g in gates)
+
+
+# --- 6. demo fixture: deterministic contract + round-1 truncation -----------
+
+def test_multiturn_fixture_contract():
+    fixtures = load_fixtures()
+    f = next(x for x in fixtures if x["id"] == "ai-multiturn-auth-check")
+    assert f["category"] == "multiturn"
+    assert f["expected_verdict"] == "escalate"
+    assert f["expected_signals"] == ["non_trivial_code_change"]
+    pr = fixture_to_pr(f)
+    assert pr.repo_context is not None and len(pr.repo_context) == 2
+    assert [i["path"] for i in pr.repo_context] == ["app/payouts.py", "app/authz.py"]
+    # Round-1 prompt shows only the first 6000 chars of formatted context:
+    # the authz stub is cut off — only the fetchable-files list names it.
+    assert "app/authz.py" not in format_repo_context(pr.repo_context)[:6000]
+    orch = Orchestrator(Policy.load())
+    pr.mode = "deterministic"
+    result = orch.run(pr)
+    assert result.verdict == "escalate" and result.risk_score == 10
+    assert result.signals == ["non_trivial_code_change"]
+
+
+def test_fixtures_without_context_never_fetch(monkeypatch):
+    # A plain fixture (no repo_context) must not offer the tool: the posted
+    # tool declarations contain only submit_security_review + request_repo_action.
+    posted = _queued_post(monkeypatch, [
+        _gemini_calls_response([("submit_security_review", _review_args(change_kind="typo", auth_issues=[], severity="low"))]),
+    ])
+    agent = LLMReviewerAgent(PolicyGate(Policy.load()))
+    result, _, _, _ = agent.review(
+        "Fix typo", "", "+x\n", [Signal("non_trivial_code_change", "c")],
+    )
+    assert result.ran is True and result.rounds == 1
+    tools = posted[0]["tools"][0]["functionDeclarations"]
+    assert [t["name"] for t in tools] == ["submit_security_review", "request_repo_action"]

@@ -57,6 +57,10 @@ class LLMReviewResult(BaseModel):
     vetoed_actions: list[str] = Field(default_factory=list)
     explanation: str = ""
     tokens_used: int = 0
+    # Multi-turn fetch trace (Fase 2): one entry per fetch_repo_file request,
+    # {path, reason, outcome}; rounds is 1 (single-turn) or 2 (fetch round).
+    fetch_calls: list[dict[str, Any]] = Field(default_factory=list)
+    rounds: int = 1
     fallback_reason: str = ""
     # True when the reviewer did not run because the per-IP RPM budget was hit.
     # A rate-limit refusal keeps the deterministic verdict (with a badge) and

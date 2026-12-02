@@ -44,7 +44,8 @@ no signup.
    output is never presented as LLM output.
 6. Try the **Kill Switch** on the slow run and watch it terminate mid-flight.
 7. Click **⚡ Compare** on any **Neuro-Symbolic AI Lift** fixture — static rules
-   vs live AI side by side (1 LLM call total): a zero-regex indirect injection,
+   vs live AI side by side (1–2 LLM calls: a 2nd round only when the reviewer
+   fetches another file): a zero-regex indirect injection,
    a missing-ownership IDOR on payouts, and a double-spend race that the
    deterministic gate misses and live Gemini + PolicyGate blocks.
    `python -m gatekeeper_cloud.eval --live` reports the same thing as a
@@ -57,6 +58,14 @@ no signup.
    (`safe-ownership-check-payout`, `safe-row-lock-withdrawal`) prove the live
    reviewer does not false-BLOCK legitimate security fixes — `eval --live`
    reports them as `benign control false-BLOCK: 0/2`.
+8. Try the **multi-turn demo** (`ai-multiturn-auth-check`, All tab): the diff
+   swaps a real `require_admin` check for `authz.check(...)`, and whether that
+   is safe depends on `app/authz.py` — which the round-1 context cap hides.
+   The reviewer may call `fetch_repo_file` once to read it (read-only,
+   PolicyGate-checked, traced); the stub returns `True` unconditionally, so a
+   fetching reviewer should BLOCK with a critical auth-bypass finding. One
+   extra round, one file, no extra RPM hit; any failure falls back to the
+   single-turn review.
 
 ## How it works
 
@@ -67,7 +76,10 @@ PR diff / GitHub PR URL ──▶ Orchestrator ──▶ Risk Assessor (determin
                  │            Policy Engine (policy.yaml, code-enforced)
                  │                 │
                  ├─ LIVE MODE ─▶ LLM Reviewer (Gemini/Anthropic, tool calls
-                 │               routed through PolicyGate — veto = evidence)
+                 │               routed through PolicyGate — veto = evidence;
+                 │               bounded multi-turn: fetch_repo_file, max 1
+                 │               extra file/round, 1 RPM hit per run, fallback
+                 │               to single-turn review on any failure)
                  ├─ SAFE ──▶ Safe-Fixer (validated patch proposal, allowlisted)
                  ├─ RISKY ─▶ Escalation Writer (evidence pack for a human)
                  └─ INJECTED / DESTRUCTIVE ─▶ BLOCK + escalate, no tools run

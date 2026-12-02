@@ -255,3 +255,24 @@ live cancelled (poll 30 s). Honest note: via API polling the cancelled
 status surfaces after ~13-14 s on Vercel (background thread thaws between
 serverless requests); in the browser with the SSE stream open the kill is
 ~1.5 s (proven 1 Dec) — the stream holds the instance alive.
+
+## 2026-12-03 ~01:45 WIB — Fase 2: bounded multi-turn loop (fetch_repo_file)
+AL 3 Des 00:21 WIB: entry wajib berbobot juara — Fase 2 diusahakan sungguh-sungguh.
+Opsi (a) multi-turn (bukan (b) policy UI): menjawab deduksi Neon round 4 §2
+("Only 1 of the 5 named agents actually invokes an LLM (single-turn review)").
+Mekanisme: tool baru `fetch_repo_file` (llm.py) — max 1 ronde tambahan, max 1
+file, hanya bila model meminta, hanya pada run ber-repo_context (PR live +
+fixture demo). Fetch HANYA file yang sudah lewat PolicyGate READ_FILE (≤3
+file repo_context); path lain ditolak + daftar tersedia; semua fetch dicatat
+GateCheckRecord + AgentStep + `llm_review.fetch_calls`/`rounds` (terlihat di
+API + dashboard). Ronde 2 pakai budget_counted (1 RPM hit/run utuh); gagal di
+mana pun → fallback review ronde-1. Tool TIDAK ditawarkan tanpa konteks
+(model yang tetap memanggilnya → diteruskan ke PolicyGate sebagai unknown tool
+→ veto). Fixture demo `ai-multiturn-auth-check` (kategori `multiturn`):
+diff menukar require_admin → authz.check; stub authz.py (return True) TIDAK
+terlihat di context ronde-1 (cap 6000 char memotongnya — terverifikasi:
+header authz di posisi 7365) — model harus fetch untuk menilai. Copy dashboard
+"1 LLM call" → dinamis "1–2 LLM calls (round 2: reviewer fetched …)".
+Verifikasi lokal: pytest 148/148 (11 tes baru tests/test_multiturn.py),
+eval deterministik 58/58 (recall 43/43, false escalation 0/15, unsafe
+auto-fix 0), eval --live SKIP exit 0, node --check dashboard OK.

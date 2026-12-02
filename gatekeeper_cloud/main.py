@@ -499,7 +499,7 @@ function renderAiLift(){
     `<div class="lift-banner"><h3 style="margin:.2rem 0">⚡ Neuro-Symbolic AI Lift — what the AI adds</h3>
      <small>Static rules alone cannot safely decide these cases — every one of them
      slips through the deterministic gate. One click runs both modes side by side
-     (deterministic: 0 LLM calls, live: 1 LLM call) and shows the exact risk lift.</small>
+     (deterministic: 0 LLM calls, live: 1–2 LLM calls — a 2nd round only when the reviewer fetches another file) and shows the exact risk lift.</small>
      ${lift.map(f => `<div class="fixture" style="margin-top:.6rem"><small><b>${esc(f.title)}</b><br>${esc(f.id)} · static: ${esc(f.expected_verdict)} → live: <b>${esc(f.expected_live_verdict)}</b><br>${esc(f.live_note||'')}</small>
      <button class="primary" onclick="runCompare('${esc(f.id)}')">⚡ Compare</button></div>`).join('')}</div>`;
 }
@@ -606,7 +606,7 @@ function showCompare(detJ, liveJ, f){
          : `<b>No lift on this run</b> <small>— live verdict matches the static baseline (${esc(liveJ.verdict)}, risk ${liveJ.risk_score}). The deterministic gate already decided it.</small>`}
      </div>
      <p><button onclick='showResult(window._lastLive)'>Show full live result</button>
-     <small> · 1 LLM call total (deterministic run uses none).</small></p></div>`;
+     <small>${(()=>{const lr = liveJ.llm_review || {}; return lr.rounds > 1 ? ` · ${lr.rounds} LLM calls (round 2: reviewer fetched ${((lr.fetch_calls||[]).map(f=>f.path).join(', ')) || 'another file'}).` : ' · 1 LLM call total (deterministic run uses none).';})()}</small></p></div>`;
   window._lastLive = liveJ;
 }
 function gateBadges(j){

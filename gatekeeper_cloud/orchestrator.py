@@ -263,6 +263,10 @@ class Orchestrator:
                         client_ip=client_ip,
                         repo_context=repo_context_text,
                         budget_counted=budget_counted,
+                        # Fase 2: structured items let the reviewer fetch ONE
+                        # extra approved file (bounded multi-turn); the
+                        # formatted string above is what round 1 sees.
+                        repo_context_items=pr.repo_context,
                     )
                     for s in llm_trace:
                         emit(s)

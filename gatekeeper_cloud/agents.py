@@ -33,6 +33,7 @@ from typing import Any
 from .llm import call_llm_reviewer
 from .messages import AgentStep, GateCheckRecord, LLMReviewResult
 from .policy import Action, Policy, PolicyGate, Signal
+from .tools.secrets import redact_secrets
 from .tools import (
     DiffClassification,
     DiffStats,
@@ -641,10 +642,76 @@ class LLMReviewerAgent:
         client_ip: str = "local",
         repo_context: str = "",
         budget_counted: bool = False,
+        repo_context_items: list[dict[str, Any]] | None = None,
     ) -> tuple[LLMReviewResult, list[Signal], list[AgentStep], list[GateCheckRecord]]:
         trace: list[AgentStep] = []
         new_signals: list[Signal] = []
         gate_records: list[GateCheckRecord] = []
+
+        # Multi-turn fetch (Fase 2): the model may read ONE extra file, but
+        # ONLY a file that is already in the PolicyGate-approved repo context
+        # (the ≤3 base files fetched for this run). Every fetch is gate-checked
+        # and traced; anything else is denied with the available list. Runs
+        # without repo context never get a fetch callback, so the tool is
+        # never even offered to the model there.
+        fetch_cb: Callable[[str, str], tuple[str, bool]] | None = None
+        fetchable_paths: list[str] = []
+        if repo_context_items:
+            context_by_path: dict[str, str] = {}
+            for item in repo_context_items:
+                p = str(item.get("path", "") or "")
+                ex = str(item.get("excerpt", "") or "")
+                if p and ex and p not in context_by_path:
+                    context_by_path[p] = ex
+            fetchable_paths = sorted(context_by_path)
+        if fetchable_paths:
+            def fetch_file(path: str, reason: str) -> tuple[str, bool]:
+                ok, why = self.gate.check(
+                    "llm_reviewer", Action.READ_FILE,
+                    {"source": path, "reason": reason},
+                )
+                gate_records.append(GateCheckRecord(
+                    agent="llm_reviewer",
+                    action=Action.READ_FILE.value,
+                    allowed=ok,
+                    veto=not ok,
+                    reason=why,
+                ))
+                if not ok:
+                    trace.append(AgentStep(
+                        agent="policy_gate",
+                        event="gate_denied",
+                        detail=f"llm_reviewer:read_file {path} -> {why}",
+                    ))
+                    return (
+                        f"DENIED by PolicyGate: {why}\n"
+                        f"Fetchable files: {', '.join(fetchable_paths)}",
+                        False,
+                    )
+                excerpt = context_by_path.get(path)
+                if excerpt is None:
+                    trace.append(AgentStep(
+                        agent="llm_reviewer",
+                        event="fetch_repo_file",
+                        detail=(
+                            f"{path} — not in approved context; "
+                            f"available: {', '.join(fetchable_paths)}"
+                        ),
+                    ))
+                    return (
+                        f"ERROR: {path} is not in the approved read context. "
+                        f"Available files: {', '.join(fetchable_paths)}",
+                        False,
+                    )
+                clean = redact_secrets(excerpt)[:6000]
+                trace.append(AgentStep(
+                    agent="llm_reviewer",
+                    event="fetch_repo_file",
+                    detail=f"{path} — allowed, {len(clean)} chars returned for round 2",
+                ))
+                return (f"--- base file: {path} ---\n{clean}", True)
+
+            fetch_cb = fetch_file
 
         raw = call_llm_reviewer(
             title,
@@ -655,6 +722,8 @@ class LLMReviewerAgent:
             client_ip=client_ip,
             repo_context=repo_context,
             budget_counted=budget_counted,
+            fetch_file=fetch_cb,
+            fetchable_paths=fetchable_paths,
         )
         if not raw.ok:
             result = LLMReviewResult(
@@ -802,13 +871,24 @@ class LLMReviewerAgent:
                 detail=f"severity={severity or 'n/a'} change_kind={change_kind}: {first}",
             ))
 
+        if raw.fetch_calls:
+            trace.append(AgentStep(
+                agent="llm_reviewer",
+                event="multiturn_fetch",
+                detail="; ".join(
+                    f"{c.get('path', '?')} -> {c.get('outcome', '?')}"
+                    for c in raw.fetch_calls
+                ),
+            ))
+
         trace.append(AgentStep(
             agent="llm_reviewer",
             event="review_complete",
             detail=(
                 f"provider={raw.provider} model={raw.model} change_kind={change_kind} "
                 f"injection={injection_detected} findings={len(risk_findings) + len(subtle_bugs) + len(auth_issues)} "
-                f"vetoed={len(vetoed_actions)} tokens={raw.tokens_used}"
+                f"vetoed={len(vetoed_actions)} tokens={raw.tokens_used} "
+                f"rounds={raw.rounds} fetches={len(raw.fetch_calls)}"
             ),
         ))
 
@@ -826,6 +906,8 @@ class LLMReviewerAgent:
             vetoed_actions=vetoed_actions,
             explanation=explanation,
             tokens_used=raw.tokens_used,
+            fetch_calls=raw.fetch_calls,
+            rounds=raw.rounds,
         )
         return result, new_signals, trace, gate_records
 
