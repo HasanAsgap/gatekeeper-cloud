@@ -219,3 +219,23 @@ Daily, honest build log. Times in WIB (Asia/Jakarta).
   race / auth bypass IS critical.
 
 - **Neon round-4 fixes (Dec 3, 2026):** Neon relay review 84/100 NO-GO — 4 live JS bugs + no diff viewer + stale video/zip. Dashboard: AI Lift tab now shows `static → live` + ⚡ Compare (no more contradictory `expected: allow_fix` + Run); try/catch + clean error cards in runCompare/postRun/startSlowRun; SSE `<progress>` climbs per event, 100 on done; Kill switch hidden on terminal runs; hardcoded "Gemini" labels replaced with dynamic provider/model from llm_review; SSR placeholder "Checking LLM status…". Added syntax-coloured unified diff viewer (diff exposed via /api/fixtures) + 5-stage pipeline bar (Risk Assessor → PolicyGate → LLM Reviewer → Safe-Fixer/Escalation → Audit). Two benign security-fix controls (`safe-ownership-check-payout`, `safe-row-lock-withdrawal`) with an eval --live false-BLOCK metric: deterministic escalate (fail-closed), live must not BLOCK. NOTE: allow_fix was NOT chosen for the controls — any production code change escalates deterministically by design, and live review is raise-only (it cannot downgrade escalate to allow_fix); the metric is strictly about false BLOCKs. README: neuro-symbolic framing in paragraph 1, Upstash Redis in the diagram, GOV-881 closed functionally by ai-indirect-injection-doc. 137/137 tests, eval 57/57, 0 unsafe auto-fix.
+
+## 2026-12-03 ~00:45 WIB — Round-4 live probe: 18/21 PASS, 3 FAIL diagnosed + fixed
+Live probe (18 PASS): AI Lift 3/3 BLOCK 100 live, benign ownership-check NOT block
+(escalate 50, no critical), PRs #7640/#7636 ESCALATE 80, secret-aws-key BLOCK 95
+llm_ran=False.
+FAIL 1–2 `safe-row-lock-withdrawal` live BLOCK 100 + llm_critical_finding: the
+fixture was AMBIGUOUS, not a reviewer bug — the old diff issued FOR UPDATE on
+`db` then re-read via a separate `get_account()` call, so the lock's
+connection scope was unclear and a careful reviewer rightly suspected the
+race survived. Fix: fixture rewritten as an unambiguous guard REPLACEMENT —
+the racy check-then-deduct is REMOVED and the same checks reappear inside
+`with db.begin()` on ONE connection (SELECT ... FOR UPDATE, read/check/deduct
+the locked row). `tests/test_benign_controls.py` updated deliberately: the
+"pure addition" premise now applies only to the ownership fixture; the
+row-lock fixture asserts removed checks reappear in added lines.
+FAIL 3 kill switch: PROBE bug, not product — `run_fixture_tests` polls the
+kill flag every 50 ms and kills the child at once (proven sub-second in
+deterministic mode, 1 Dec); in live mode the cancel at t+2s lands while the
+LLM call is in flight and the orchestrator only notices at the next stage
+check (after LLM returns). Probe waited only 2 s. Re-probe polls up to 25 s.

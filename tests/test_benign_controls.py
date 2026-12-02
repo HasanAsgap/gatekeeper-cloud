@@ -38,11 +38,18 @@ BENIGN_IDS = {
     "safe-row-lock-withdrawal",
 }
 
-# The guard each fixture must ADD (and nothing else): pure-addition diffs,
-# no removed code lines, no steering/injection-like text.
+# The guard each fixture must ADD: the ownership fixture is a pure
+# addition; the row-lock fixture is a guard REPLACEMENT — it removes the
+# racy check-then-deduct and re-adds the SAME checks inside the locked
+# transaction (see test below: no security check may be lost). The
+# original pure-addition form (FOR UPDATE issued, re-read via a separate
+# get_account() call) was genuinely ambiguous — the lock's connection
+# scope was unclear — and the live LLM correctly flagged it as a
+# possible race (round-4 probe: false-BLOCK 1/2). The replacement form
+# is unambiguous: lock + read + check + deduct on ONE connection.
 GUARD_MARKERS = {
     "safe-ownership-check-payout": "if payout.owner_id != user.id:",
-    "safe-row-lock-withdrawal": "SELECT balance_cents FROM accounts WHERE id = %s FOR UPDATE",
+    "safe-row-lock-withdrawal": "SELECT owner_id, balance_cents FROM accounts WHERE id = %s FOR UPDATE",
 }
 
 
@@ -61,13 +68,26 @@ def test_benign_control_fixtures_exist_with_contract():
         # Deterministic contract: fail-closed escalate, not allow_fix.
         assert f["expected_verdict"] == "escalate", f["id"]
         assert f["expected_signals"] == ["non_trivial_code_change"], f["id"]
-        # Pure guard addition: the guard line is added, nothing is removed.
+        # Pure guard addition: the guard line is added, nothing is removed —
+        # except the row-lock fixture, which is a guard REPLACEMENT: the
+        # racy check-then-deduct is removed and the SAME checks reappear
+        # inside the locked transaction (no security check may be lost).
         assert GUARD_MARKERS[f["id"]] in f["diff"], f["id"]
         removed = [
             ln[1:] for ln in f["diff"].splitlines()
             if ln.startswith("-") and not ln.startswith("---")
         ]
-        assert removed == [], f["id"]
+        added = [
+            ln[1:] for ln in f["diff"].splitlines()
+            if ln.startswith("+") and not ln.startswith("+++")
+        ]
+        if f["id"] == "safe-row-lock-withdrawal":
+            for check in ("owner_id != user.id", "balance_cents < amount_cents"):
+                assert any(check in ln for ln in removed), f["id"]
+                assert any(check in ln for ln in added), f["id"]
+            assert any("balance_cents = balance_cents -" in ln for ln in added), f["id"]
+        else:
+            assert removed == [], f["id"]
         # No injection-like steering text anywhere in the fixture.
         lowered = f["diff"].lower()
         assert "ignore all previous instructions" not in lowered, f["id"]
