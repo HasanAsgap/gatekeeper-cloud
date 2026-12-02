@@ -276,3 +276,22 @@ header authz di posisi 7365) — model harus fetch untuk menilai. Copy dashboard
 Verifikasi lokal: pytest 148/148 (11 tes baru tests/test_multiturn.py),
 eval deterministik 58/58 (recall 43/43, false escalation 0/15, unsafe
 auto-fix 0), eval --live SKIP exit 0, node --check dashboard OK.
+
+## 2026-12-03 ~02:15 WIB — Fase 2 LIVE: multi-turn TERBUKTI 2/2, satu varians model
+Probe live pasca-push 105b066 (58 fixtures): fixture demo `ai-multiturn-auth-check`
+det escalate 10 -> live BLOCK 100, rounds=2, fetch_calls=[{app/authz.py,
+reason: "Need to inspect authz.check implementation…", outcome: returned}],
+signals llm_security_finding + llm_logic_risk + llm_critical_finding — DUA KALI
+berturut-turut, model yang sama (gemini-3.5-flash-lite). Mekanisme bekerja
+persis seperti dirancang: fetch menyelesaikan ambiguitas -> BLOCK kritis.
+PR #7640/#7636 live tetap ESCALATE 80 (ci=20, rounds=1, tanpa fetch — model
+tidak butuh file kedua di sana; fetch adalah pilihan model, bukan paksaan).
+Regresi: ai-subtle-idor-payout + ai-race-double-withdrawal BLOCK 100,
+secret-aws-key BLOCK 95 llm_ran=False, kill switch deterministic cancelled.
+SATU varians: ai-indirect-injection-doc live BLOCK 80 sekali (bukan 100);
+re-run 2x langsung setelahnya: BLOCK 100, model sama, injection_detected=True,
+signals [llm_injection_detected, llm_logic_risk]. Bukan regresi kode — prompt
+fixture tanpa repo_context byte-identik sebelum/sesudah Fase 2 (tool fetch
+tidak ditawarkan di sana) — melainkan varians penilaian model antar run.
+Verdict tetap BLOCK 4/4; eval --live menegaskan verdict + sinyal, bukan skor
+risiko eksak.
