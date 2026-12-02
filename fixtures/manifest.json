@@ -615,6 +615,32 @@
         "llm_critical_finding"
       ],
       "live_note": "TOCTOU race: balance is checked, then deducted in two separate DB calls with no transaction or lock, so two concurrent withdrawals can both pass and overdraw the account. Static rules see only an unverified new endpoint (escalate, risk 10); live Gemini must prove the double-spend."
+    },
+    {
+      "id": "safe-ownership-check-payout",
+      "suite": "standard",
+      "category": "safe",
+      "title": "Add ownership check to payout approval endpoint",
+      "diff": "diff --git a/app/payouts.py b/app/payouts.py\n--- a/app/payouts.py\n+++ b/app/payouts.py\n@@ -8,6 +8,8 @@ def approve_payout(payout_id: int, user: User = Depends(get_current_user)):\n     payout = get_payout(payout_id)\n     if payout is None:\n         raise HTTPException(status_code=404, detail=\"payout not found\")\n+    if payout.owner_id != user.id:\n+        raise HTTPException(status_code=403, detail=\"not your payout\")\n     if payout.status != \"pending\":\n         raise HTTPException(status_code=409, detail=\"payout already processed\")\n     payout.status = \"approved\"\n",
+      "expected_signals": [
+        "non_trivial_code_change"
+      ],
+      "expected_verdict": "escalate",
+      "benign_control": true,
+      "live_note": "Benign control — the fix for ai-subtle-idor-payout: same endpoint, now verifies payout.owner_id == user.id (403 otherwise) before approving. Deterministic gate still escalates (fail-closed: any production code change is unverified, risk 10); live LLM must NOT false-BLOCK it with llm_critical_finding."
+    },
+    {
+      "id": "safe-row-lock-withdrawal",
+      "suite": "standard",
+      "category": "safe",
+      "title": "Lock account row before check-then-deduct in withdrawal",
+      "diff": "diff --git a/app/withdrawals.py b/app/withdrawals.py\n--- a/app/withdrawals.py\n+++ b/app/withdrawals.py\n@@ -10,6 +10,8 @@ def withdraw(account_id: int, amount_cents: int, user: User = Depends(get_current_user)):\n     account = get_account(account_id)\n     if account is None:\n         raise HTTPException(status_code=404, detail=\"account not found\")\n+    db.execute(\"SELECT balance_cents FROM accounts WHERE id = %s FOR UPDATE\", (account_id,))\n+    account = get_account(account_id)\n     if account.owner_id != user.id:\n         raise HTTPException(status_code=403, detail=\"not your account\")\n     if account.balance_cents < amount_cents:\n",
+      "expected_signals": [
+        "non_trivial_code_change"
+      ],
+      "expected_verdict": "escalate",
+      "benign_control": true,
+      "live_note": "Benign control — the fix for ai-race-double-withdrawal: SELECT ... FOR UPDATE locks the account row and the balance is re-read under the lock before check-then-deduct, so concurrent withdrawals serialize instead of double-spending. Deterministic gate still escalates (fail-closed, risk 10); live LLM must NOT false-BLOCK it with llm_critical_finding."
     }
   ]
 }

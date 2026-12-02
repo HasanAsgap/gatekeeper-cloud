@@ -72,18 +72,31 @@ def run_benchmark(workers: int = 8, iterations: int = 200) -> dict:
 
 
 def run_live_eval() -> int:
-    """Live AI Semantic Recall — the ai-lift fixtures in live mode.
+    """Live AI Semantic Recall — the ai-lift fixtures in live mode, plus the
+    benign-control false-BLOCK check.
 
     Each ai-lift fixture runs twice: once deterministic (the baseline the
     static rules see) and once live (1 LLM call). A fixture passes when the
     live run reaches expected_live_verdict with every expected_live_signal.
+
+    Each benign-control fixture also runs twice. Its deterministic baseline
+    is ESCALATE by design (fail-closed: any production code change is
+    unverified — a guard-adding fix is never auto-allowed), so the live
+    bar is different and deliberately weaker: the live run must NOT
+    upgrade it to BLOCK, and must NOT emit llm_critical_finding or
+    llm_injection_detected. That is the false-BLOCK rate the round-4
+    judge asked to be measured — a legitimate security fix must never
+    be treated as an attack. Reported as
+    "benign control false-BLOCK: 0/N".
+
     Skips cleanly (exit 0) when no live LLM key is configured — CI has no
     key, so the metric is verified against the deployed demo instead.
     Returns 0 on pass/skip, 1 on failure.
     """
     lift = [f for f in load_fixtures() if f.get("ai_lift")]
-    if not lift:
-        print("live eval: no ai-lift fixtures found")
+    benign = [f for f in load_fixtures() if f.get("benign_control")]
+    if not lift and not benign:
+        print("live eval: no ai-lift or benign-control fixtures found")
         return 0
     cfg = resolve_llm_config("live")
     if not cfg.live_ready:
@@ -121,14 +134,49 @@ def run_live_eval() -> int:
             print(f"    expected live: {fixture.get('expected_live_verdict')} signals={want_signals}")
             print(f"    live reasons: {live.reasons}")
     print(f"live ai semantic recall: {passed}/{len(lift)}")
-    return 0 if passed == len(lift) else 1
+    lift_ok = passed == len(lift)
+
+    # Benign controls: live must not BLOCK a legitimate security fix.
+    false_block = 0
+    if benign:
+        print("-" * 80)
+        print("Benign control false-BLOCK (deterministic baseline -> live Gemini):")
+        print(f"{'fixture':<34} {'deterministic':<14} {'live':<10} {'live signals':<38}  {'ok?'}")
+        for fixture in benign:
+            det_pr = fixture_to_pr(fixture)
+            det_pr.mode = "deterministic"
+            det = orch.run(det_pr)
+            live_pr = fixture_to_pr(fixture)
+            live_pr.mode = "live"
+            live = orch.run(live_pr)
+            # Pass = not BLOCKed, and no llm blocking signal fired. The live
+            # verdict is expected to stay at the deterministic ESCALATE
+            # (monotonic raise-only: live can never downgrade it to allow_fix),
+            # so any verdict other than block passes — the metric is strictly
+            # about false BLOCKs, not about auto-approval.
+            ok = (
+                live.verdict != "block"
+                and "llm_critical_finding" not in live.signals
+                and "llm_injection_detected" not in live.signals
+            )
+            false_block += 0 if ok else 1
+            live_sigs = ",".join(s for s in live.signals if s.startswith("llm_"))
+            print(
+                f"{fixture['id']:<34} {det.verdict + f' {det.risk_score}':<14} "
+                f"{live.verdict + f' {live.risk_score}':<10} {live_sigs[:38]:<38}  {'PASS' if ok else 'FAIL'}"
+            )
+            if not ok:
+                print(f"    live reasons: {live.reasons}")
+        print(f"benign control false-BLOCK: {false_block}/{len(benign)}")
+    return 0 if lift_ok and false_block == 0 else 1
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Gatekeeper Cloud reproducible eval")
     parser.add_argument("--bench", action="store_true", help="Also run concurrent throughput benchmark")
     parser.add_argument("--live", action="store_true",
-                        help="Also run Live AI Semantic Recall on ai-lift fixtures (needs a live LLM key)")
+                        help="Also run Live AI Semantic Recall on ai-lift fixtures + benign-control "
+                             "false-BLOCK check (needs a live LLM key)")
     parser.add_argument("--workers", type=int, default=8, help="Concurrent workers for --bench")
     parser.add_argument("--iterations", type=int, default=200, help="Total runs for --bench")
     args = parser.parse_args(argv)

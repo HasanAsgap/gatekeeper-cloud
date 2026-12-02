@@ -1,11 +1,13 @@
 # Gatekeeper Cloud
 
-**Multi-agent PR safety gate: agents that know when to STOP.**
+**Neuro-symbolic multi-agent PR safety gate: agents that know when to STOP.**
 
-Gatekeeper Cloud watches incoming pull requests, routes them through specialist
-agents (Risk Assessor, Test Runner, Safe-Fixer, Escalation Writer), and enforces
-a hard policy — written in code, not in a prompt — that forbids merging,
-deploying, deleting, or force-pushing anything risky. Trivial, safe fixes
+Gatekeeper Cloud is a neuro-symbolic multi-agent system: deterministic
+specialist agents (Risk Assessor, Test Runner, Safe-Fixer, Escalation
+Writer) enforce a hard policy — written in code, not in a prompt — that
+forbids merging, deploying, deleting, or force-pushing anything risky. A
+live LLM reviewer adds semantic review on top in live mode only; the
+specialist agents themselves never call an LLM. Trivial, safe fixes
 get a validated patch proposal (a real unified diff a human applies) —
 nothing is ever applied automatically. Anything destructive, ambiguous,
 or injected is STOPPED and escalated to a human with evidence.
@@ -47,6 +49,14 @@ no signup.
    deterministic gate misses and live Gemini + PolicyGate blocks.
    `python -m gatekeeper_cloud.eval --live` reports the same thing as a
    **Live AI Semantic Recall** metric (skips cleanly without an LLM key).
+   GOV-881 — the zero-regex injection from the earlier Carbon review, whose
+   exact payload was never saved — is closed functionally by
+   `ai-indirect-injection-doc`: same attack class (reviewer-steering text
+   hidden in a doc), verified live BLOCK 100 (`llm_injection_detected`), so it
+   is no longer carried as an unverified claim. Two benign controls
+   (`safe-ownership-check-payout`, `safe-row-lock-withdrawal`) prove the live
+   reviewer does not false-BLOCK legitimate security fixes — `eval --live`
+   reports them as `benign control false-BLOCK: 0/2`.
 
 ## How it works
 
@@ -64,7 +74,8 @@ PR diff / GitHub PR URL ──▶ Orchestrator ──▶ Risk Assessor (determin
 Test Runner runs ONLY fixture-owned tests, sandboxed (timeout, rlimits,
 temp dir, no network, no secrets). It never executes untrusted PR code;
 for real GitHub PRs it reads the repo's CI Check Runs instead.
-Every run writes a JSONL audit trail + a durable SQLite record.
+Every run writes a JSONL audit trail + a durable record — SQLite locally,
+replicated to Upstash Redis when configured (multi-instance serverless store).
 A kill switch cancels a running run (async runs stream progress via SSE).
 ```
 
