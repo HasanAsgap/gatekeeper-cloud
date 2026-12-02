@@ -295,3 +295,27 @@ fixture tanpa repo_context byte-identik sebelum/sesudah Fase 2 (tool fetch
 tidak ditawarkan di sana) — melainkan varians penilaian model antar run.
 Verdict tetap BLOCK 4/4; eval --live menegaskan verdict + sinyal, bukan skor
 risiko eksak.
+
+## 2026-12-03 ~02:30 WIB — HOTFIX: dashboard JS mati total di browser (escape \n)
+Video-v3 child (Playwright) menemukan dashboard live RUSAK TOTAL sejak commit
+1a04974: seluruh JS inline gagal parse (`pageerror: Invalid or unexpected
+token`), tab kosong, fixture stuck "Loading fixtures…". Akar masalah: kode
+diff viewer baru memakai `split('\n')` / `join('\n')` (backslash+n TUNGGAL)
+di dalam string Python biasa `DASHBOARD_HTML = """..."""` — Python menafsir
+`\n` menjadi newline ASLI saat runtime, jadi JS yang di-serve berisi string
+literal terbelah baris -> SyntaxError. Pola yang benar (dipakai semua kode
+lama, mis. baris 719): backslash GANDA di source (`'\\n'`) supaya yang
+di-serve adalah `\n` untuk JS.
+Fix: 2 baris (522 split, 528 join) single -> double backslash. Audit regex
+membuktikan hanya 2 kemunculan single-backslash-\n di blok JS.
+Pelajaran verifikasi (dicatat permanen): `node --check` pada script hasil
+EKSTRAK SOURCE tidak menangkap bug ini — source selalu tampak valid. Yang
+benar: serve lokal via uvicorn -> curl HTML yang DI-SERVE -> ekstrak script
+-> `node --check` (PASSED, 17038 byte) + smoke test Playwright nyata:
+tab render, fixture render, klik Compare AI Lift -> pipeline bar 5 tahap +
+diff block + lift banner tampil, 0 pageerror. Semua verifikasi dashboard
+mulai sekarang WAJIB pada konten serve, bukan source.
+Dampak: probe API (/api/run dsb.) selama ini tetap hijau karena tidak
+menyentuh JS dashboard — itulah kenapa bug ini lolos. Juri Neon round 4
+menilai HEAD 9dfc273 (sebelum diff viewer), jadi skor Demo 10/15 tidak
+mencerminkan kerusakan ini; round 5 harus menilai dashboard yang sudah fix.

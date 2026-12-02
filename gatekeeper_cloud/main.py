@@ -519,13 +519,13 @@ function miniCard(label, j, extra){
 // --- Diff viewer: unified diff, syntax-coloured (+ green, - red, @@ cyan) ---
 function diffHtml(diff){
   if(!diff) return '';
-  return String(diff).split('\n').map(l => {
+  return String(diff).split('\\n').map(l => {
     let cls = 'dl-ctx';
     if(l.startsWith('+') && !l.startsWith('+++')) cls = 'dl-add';
     else if(l.startsWith('-') && !l.startsWith('---')) cls = 'dl-del';
     else if(l.startsWith('@@')) cls = 'dl-hunk';
     return `<span class="${cls}">${esc(l)}</span>`;
-  }).join('\n');
+  }).join('\\n');
 }
 function diffBlock(diff, title){
   if(!diff) return '';
