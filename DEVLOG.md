@@ -239,3 +239,19 @@ kill flag every 50 ms and kills the child at once (proven sub-second in
 deterministic mode, 1 Dec); in live mode the cancel at t+2s lands while the
 LLM call is in flight and the orchestrator only notices at the next stage
 check (after LLM returns). Probe waited only 2 s. Re-probe polls up to 25 s.
+
+## 2026-12-03 ~01:00 WIB — Round-4b/4c live probe: false-BLOCK 0/2, kill switch green
+Probe 4b (10 checks) FAILED on probe bugs, not product bugs: it ignored the
+synchronous POST /api/run inline result and polled GET /api/runs/{id}
+(which returns a stored record without top-level verdict), and it cancelled
+a slow run AFTER the synchronous POST had already completed it. Lesson
+pinned: /api/run = sync (read the response); kill switch = /api/runs/start
+(async) + cancel + poll.
+Probe 4c (corrected, 10/10 PASS): row-lock run1+run2 det escalate 10
+(signals=[non_trivial_code_change]) -> live escalate 50, NO llm_critical_finding /
+llm_injection_detected, llm_ran=True (gemini-3.5-flash-lite). Benign-control
+false-BLOCK now 0/2. Kill switch: deterministic cancelled (poll 20 s),
+live cancelled (poll 30 s). Honest note: via API polling the cancelled
+status surfaces after ~13-14 s on Vercel (background thread thaws between
+serverless requests); in the browser with the SSE stream open the kill is
+~1.5 s (proven 1 Dec) — the stream holds the instance alive.
