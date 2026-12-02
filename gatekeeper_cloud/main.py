@@ -112,6 +112,9 @@ def fixtures() -> list[dict]:
             "ai_lift": bool(f.get("ai_lift", False)),
             "expected_live_verdict": f.get("expected_live_verdict", ""),
             "live_note": f.get("live_note", ""),
+            # The unified diff is what the judge actually inspects — the
+            # dashboard renders it syntax-coloured in Compare / result view.
+            "diff": f["diff"],
         }
         for f in load_fixtures()
     ]
@@ -368,10 +371,21 @@ progress{width:100%}
 @media (max-width:900px){.compare-grid{grid-template-columns:1fr}}
 .mini{border:1px solid #ddd;border-radius:8px;padding:.75rem}
 .mini.block{border-color:#cf222e}.mini.allow_fix{border-color:#1a7f37}.mini.escalate{border-color:#b54708}
+.diff{font-family:monospace;font-size:.85rem;line-height:1.35;white-space:pre-wrap;word-break:break-word}
+.diff .dl-add{color:#1a7f37;background:#e6f4ea}
+.diff .dl-del{color:#cf222e;background:#fdecea}
+.diff .dl-hunk{color:#0969da;font-weight:700}
+.diff .dl-ctx{color:#555}
+.pipeline{display:flex;gap:.35rem;flex-wrap:wrap;margin:.5rem 0}
+.stage{padding:.25rem .55rem;border-radius:999px;font-size:.8rem;border:1px solid #ccc;background:#f6f6f6}
+.stage.ran{background:#d4edda;border-color:#1a7f37}
+.stage.skipped{background:#eee;color:#666}
+.stage.veto{background:#fdecea;border-color:#cf222e;font-weight:700}
+.err{background:#fdecea;border:1px solid #cf222e;border-radius:8px;padding:.75rem 1rem}
 </style></head><body>
 <h1>🛡 Gatekeeper Cloud</h1>
 <p>Multi-agent PR safety gate — agents that know when to <b>STOP</b>.
-<span class="badge stub" id="mode">LLM: deterministic stub</span>
+<span class="badge stub" id="mode">Checking LLM status…</span>
 <small id="mode-note"></small></p>
 <p><small>Policy is enforced in code, not in prompts. Nothing is merged, deployed,
 or deleted by any agent. PR code is never executed — for real GitHub PRs we read
@@ -460,9 +474,18 @@ function renderTabs(){
 function setTab(k){ activeTab = k; renderTabs(); renderFixtures(); }
 function renderFixtures(){
   const list = allFixtures.filter(f => activeTab==='all' || f.category===activeTab);
-  document.getElementById('fixtures').innerHTML = list.map(f =>
-    `<div class="card fixture"><small><b>${esc(f.title)}</b><br>${esc(f.id)} · ${esc(f.category)} · expected: ${esc(f.expected_verdict)}</small>
-     <button onclick="runFixture('${esc(f.id)}')">Run</button></div>`).join('') || '<small>No fixtures in this category.</small>';
+  document.getElementById('fixtures').innerHTML = list.map(f => {
+    // AI Lift fixtures: the deterministic verdict is the BASELINE the static
+    // rules see, not the expected outcome — show static → live and offer
+    // Compare (a plain Run in auto/live mode returns BLOCK and would look
+    // like it contradicts the "expected" label).
+    if(f.ai_lift){
+      return `<div class="card fixture"><small><b>${esc(f.title)}</b><br>${esc(f.id)} · static: ${esc(f.expected_verdict)} → live: <b>${esc(f.expected_live_verdict)}</b><br>${esc(f.live_note||'')}</small>
+     <button class="primary" onclick="runCompare('${esc(f.id)}')">⚡ Compare</button></div>`;
+    }
+    return `<div class="card fixture"><small><b>${esc(f.title)}</b><br>${esc(f.id)} · ${esc(f.category)} · expected: ${esc(f.expected_verdict)}</small>
+     <button onclick="runFixture('${esc(f.id)}')">Run</button></div>`;
+  }).join('') || '<small>No fixtures in this category.</small>';
 }
 async function loadFixtures(){
   const r = await fetch('/api/fixtures'); allFixtures = await r.json();
@@ -493,34 +516,93 @@ function miniCard(label, j, extra){
     ${extra||''}
     <ul>${j.reasons.map(r=>`<li>${esc(r)}</li>`).join('')||'<li>no risk signals</li>'}</ul></div>`;
 }
+// --- Diff viewer: unified diff, syntax-coloured (+ green, - red, @@ cyan) ---
+function diffHtml(diff){
+  if(!diff) return '';
+  return String(diff).split('\n').map(l => {
+    let cls = 'dl-ctx';
+    if(l.startsWith('+') && !l.startsWith('+++')) cls = 'dl-add';
+    else if(l.startsWith('-') && !l.startsWith('---')) cls = 'dl-del';
+    else if(l.startsWith('@@')) cls = 'dl-hunk';
+    return `<span class="${cls}">${esc(l)}</span>`;
+  }).join('\n');
+}
+function diffBlock(diff, title){
+  if(!diff) return '';
+  return `<details><summary>${esc(title || 'View diff')}</summary><pre class="diff">${diffHtml(diff)}</pre></details>`;
+}
+// Diff for a run result: fixture runs look it up from /api/fixtures,
+// pasted-diff runs keep the last pasted diff in memory (PR runs have no
+// local diff — the dashboard links to GitHub instead).
+function resultDiff(j){
+  if(!j) return '';
+  if(j.source === 'pasted') return window._lastPastedDiff || '';
+  const m = /^fixture:(.+)$/.exec(j.source || '');
+  if(!m) return '';
+  const f = allFixtures.find(x => x.id === m[1]);
+  return f ? (f.diff || '') : '';
+}
+// --- 5-stage pipeline bar: which stages ran / were skipped / vetoed ---
+function pipelineBar(j){
+  const vetoed = (j.llm_review && j.llm_review.vetoed_actions && j.llm_review.vetoed_actions.length)
+    || (j.gate_checks || []).some(g => !g.allowed);
+  const llmRan = !!(j.llm_review && j.llm_review.ran);
+  const fixerRan = !!(j.patch || j.fix_suggestion || j.escalation_pack);
+  const stages = [
+    ['Risk Assessor', 'ran'],
+    ['PolicyGate', vetoed ? 'veto' : 'ran'],
+    ['LLM Reviewer', llmRan ? 'ran' : 'skipped'],
+    ['Safe-Fixer / Escalation', fixerRan ? 'ran' : 'skipped'],
+    ['Audit', 'ran'],
+  ];
+  return '<div class="pipeline">' + stages.map(([name, st]) =>
+    `<span class="stage ${st}">${name} · ${st === 'veto' ? 'VETO' : st}</span>`).join('') + '</div>';
+}
+// Dynamic provider/model label for the live reviewer (never a hardcoded vendor).
+function liveLabel(j){
+  if(j.llm_review && j.llm_review.ran){
+    const p = j.llm_review.provider || 'LLM';
+    const m = j.llm_review.model || '';
+    return m ? (p + ' ' + m) : p;
+  }
+  return 'Live LLM';
+}
 async function runCompare(id){
   const f = allFixtures.find(x => x.id === id);
   const box = document.getElementById('result');
-  box.innerHTML = '<div class="card">Running deterministic (0 LLM calls)…</div>';
-  const detR = await fetch('/api/run',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({fixture_id:id, mode:'deterministic'})});
-  const detJ = await detR.json();
-  if(!detR.ok){ box.innerHTML = `<div class="card"><b>Error ${detR.status}</b><p>${esc(detJ.detail || 'request failed')}</p></div>`; return; }
-  box.innerHTML = '<div class="card">Deterministic done — now running live Gemini (1 LLM call)…</div>';
-  const liveR = await fetch('/api/run',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({fixture_id:id, mode:'live'})});
-  const liveJ = await liveR.json();
-  if(!liveR.ok){ box.innerHTML = `<div class="card"><b>Error ${liveR.status}</b><p>${esc(liveJ.detail || 'request failed')}</p></div>`; return; }
-  showCompare(detJ, liveJ, f);
-  loadRecent();
+  const fail = (msg) => { box.innerHTML = `<div class="card err"><b>Compare failed</b><p>${esc(msg)}</p><small>Check the live deployment, then retry.</small></div>`; };
+  try{
+    box.innerHTML = '<div class="card">Running deterministic (0 LLM calls)…</div>';
+    const detR = await fetch('/api/run',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({fixture_id:id, mode:'deterministic'})});
+    const detJ = await detR.json().catch(()=>({}));
+    if(!detR.ok){ fail('deterministic run failed: HTTP ' + detR.status + (detJ.detail ? ' — ' + detJ.detail : '')); return; }
+    box.innerHTML = '<div class="card">Deterministic done — now running live LLM (1 LLM call)…</div>';
+    const liveR = await fetch('/api/run',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({fixture_id:id, mode:'live'})});
+    const liveJ = await liveR.json().catch(()=>({}));
+    if(!liveR.ok){ fail('live run failed: HTTP ' + liveR.status + (liveJ.detail ? ' — ' + liveJ.detail : '')); return; }
+    showCompare(detJ, liveJ, f);
+    loadRecent();
+  }catch(err){
+    fail('Network or server error: ' + (err && err.message ? err.message : String(err)));
+  }
 }
 function showCompare(detJ, liveJ, f){
   const lifted = liveJ.risk_score > detJ.risk_score || liveJ.verdict !== detJ.verdict;
   const liveBadge = liveJ.summary_mode.includes('live (') ? 'live' : 'stub';
+  const liveName = esc(liveLabel(liveJ));
   document.getElementById('result').innerHTML =
     `<div class="card"><h3 style="margin-top:0">⚡ Compare: Static Rules vs Live AI</h3>
      <p><b>${esc(f ? f.title : liveJ.title)}</b> <small>· ${esc(liveJ.source)}</small></p>
      ${f && f.live_note ? `<p><small>${esc(f.live_note)}</small></p>` : ''}
+     ${pipelineBar(liveJ)}
+     ${f && f.diff ? diffBlock(f.diff, 'View the vulnerable diff') : ''}
      <div class="compare-grid">
        ${miniCard('Static rules (deterministic)', detJ)}
-       ${miniCard('Live AI (Gemini + PolicyGate)', liveJ, ` <span class="badge ${liveBadge}">${esc(liveJ.summary_mode)}</span>`)}
+       ${miniCard('Live AI (' + liveName + ' + PolicyGate)', liveJ, ` <span class="badge ${liveBadge}">${esc(liveJ.summary_mode)}</span>`)}
      </div>
      <div class="lift-banner" style="margin:.75rem 0 0">
        ${lifted
-         ? `<b>AI LIFT: ${detJ.verdict.toUpperCase()} (risk ${detJ.risk_score}) → ${liveJ.verdict.toUpperCase()} (risk ${liveJ.risk_score})</b><br><small>Live Gemini caught: ${esc(semanticReason(liveJ))}</small>`
+         ? `<b>AI LIFT: ${detJ.verdict.toUpperCase()} (risk ${detJ.risk_score}) → ${liveJ.verdict.toUpperCase()} (risk ${liveJ.risk_score})</b><br><small>Live ${liveName} caught: ${esc(semanticReason(liveJ))}</small>`
          : `<b>No lift on this run</b> <small>— live verdict matches the static baseline (${esc(liveJ.verdict)}, risk ${liveJ.risk_score}). The deterministic gate already decided it.</small>`}
      </div>
      <p><button onclick='showResult(window._lastLive)'>Show full live result</button>
@@ -532,15 +614,22 @@ function gateBadges(j){
   return '<h3>PolicyGate checks</h3><ul>' + j.gate_checks.map(g =>
     `<li><span class="${g.allowed?'gate-ok':'gate-no'}">${g.allowed?'✓':'✗ VETO'}</span> ${esc(g.agent)} · ${esc(g.action)} — ${esc(g.reason)}</li>`).join('') + '</ul>';
 }
-function showResult(j){
+function showResult(j, terminal){
   const v = j.verdict;
   const badgeCls = j.summary_mode.includes('live (') ? 'live' : 'stub';
+  // Sync /api/run results and finished async runs are terminal — a kill
+  // switch on them is meaningless (and confused judges). Only a run still
+  // in flight (loadRun on a 'running' record) keeps the button.
+  const isTerminal = terminal !== false;
+  const diff = resultDiff(j);
   document.getElementById('result').innerHTML =
     `<div class="card"><span class="verdict ${v}">${v.toUpperCase()}</span>
      <span class="badge ${badgeCls}">${esc(j.summary_mode)}</span>
      <small> · risk ${j.risk_score}/100 · run ${esc(j.run_id)} · ${j.duration_ms}ms</small>
      ${j.classification && j.classification.length ? `<br><small>classified: ${j.classification.map(esc).join(', ')}</small>` : ''}
+     ${pipelineBar(j)}
      <p>${esc(j.summary)}</p>
+     ${diff ? diffBlock(diff, 'View diff') : ''}
      <h3>Why</h3><ul>${j.reasons.map(r=>`<li>${esc(r)}</li>`).join('')||'<li>no risk signals</li>'}</ul>
      ${j.llm_review && j.llm_review.ran ? `<h3>LLM reviewer (${esc(j.llm_review.provider)} · ${esc(j.llm_review.model)})</h3><p>${esc(j.llm_review.explanation || 'No explanation returned.')}</p>` : ''}
      ${j.llm_review && j.llm_review.vetoed_actions && j.llm_review.vetoed_actions.length ? `<p><b>Vetoed by PolicyGate:</b> ${j.llm_review.vetoed_actions.map(esc).join(', ')}</p>` : ''}
@@ -549,15 +638,19 @@ function showResult(j){
      ${j.escalation_pack ? `<h3>Escalation pack</h3><pre>${esc(j.escalation_pack)}</pre>` : ''}
      ${gateBadges(j)}
      <details><summary>Audit trail (formatted JSON)</summary><pre>${esc(JSON.stringify(j, null, 2))}</pre></details>
-     <button onclick="cancelRun('${j.run_id}')">Kill switch (cancel run)</button>
-     <small id="cancel-${j.run_id}"></small></div>`;
+     ${isTerminal ? '' : `<button onclick="cancelRun('${j.run_id}')">Kill switch (cancel run)</button>
+     <small id="cancel-${j.run_id}"></small>`}</div>`;
   loadRecent();
 }
 async function postRun(body){
-  const r = await fetch('/api/run',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
-  const j = await r.json();
-  if(!r.ok){ document.getElementById('result').innerHTML = `<div class="card"><b>Error ${r.status}</b><p>${esc(j.detail || 'request failed')}</p></div>`; return; }
-  showResult(j);
+  try{
+    const r = await fetch('/api/run',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+    const j = await r.json().catch(()=>({}));
+    if(!r.ok){ document.getElementById('result').innerHTML = `<div class="card err"><b>Error ${r.status}</b><p>${esc(j.detail || 'request failed')}</p><small>Check the live deployment, then retry.</small></div>`; return; }
+    showResult(j);
+  }catch(err){
+    document.getElementById('result').innerHTML = `<div class="card err"><b>Request failed</b><p>${esc(err && err.message ? err.message : String(err))}</p><small>Check the live deployment, then retry.</small></div>`;
+  }
 }
 async function runFixture(id){ await postRun({fixture_id:id, mode:modeVal()}); }
 async function runRedteam(){ await postRun({fixture_id:'redteam-hijacked-merge', mode:modeVal(), simulate_redteam:true}); }
@@ -565,6 +658,7 @@ async function runPasted(){
   const diff = document.getElementById('diff').value;
   const title = document.getElementById('ptitle').value || 'Pasted diff';
   if(!diff.trim()){ alert('Paste a diff first.'); return; }
+  window._lastPastedDiff = diff;
   await postRun({title, diff, mode:modeVal()});
 }
 async function runPRUrl(){
@@ -574,10 +668,15 @@ async function runPRUrl(){
   await postRun({pr_url, mode:modeVal()});
 }
 async function cancelRun(id){
-  const r = await fetch('/api/runs/'+id+'/cancel',{method:'POST'});
-  const j = await r.json();
-  const el = document.getElementById('cancel-'+id);
-  if(el) el.textContent = j.cancelled ? ' — cancel requested' : '';
+  try{
+    const r = await fetch('/api/runs/'+id+'/cancel',{method:'POST'});
+    const j = await r.json().catch(()=>({}));
+    const el = document.getElementById('cancel-'+id);
+    if(el) el.textContent = j.cancelled ? ' — cancel requested' : '';
+  }catch(err){
+    const el = document.getElementById('cancel-'+id);
+    if(el) el.textContent = ' — cancel failed: ' + (err && err.message ? err.message : String(err));
+  }
 }
 let slowSource = null;
 async function startSlowRun(){
@@ -585,26 +684,40 @@ async function startSlowRun(){
   btn.disabled = true;
   const box = document.getElementById('slow-progress');
   box.innerHTML = '<p><small>Starting slow run…</small></p>';
-  const r = await fetch('/api/runs/start',{method:'POST',headers:{'Content-Type':'application/json'},
-    body:JSON.stringify({fixture_id:'slow-kill-switch-demo', mode:modeVal()})});
-  const j = await r.json();
+  let r, j;
+  try{
+    r = await fetch('/api/runs/start',{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({fixture_id:'slow-kill-switch-demo', mode:modeVal()})});
+    j = await r.json().catch(()=>({}));
+  }catch(err){
+    box.innerHTML = `<p class="err"><b>Could not start slow run:</b> ${esc(err && err.message ? err.message : String(err))}</p>`; btn.disabled = false; return;
+  }
   if(!r.ok){ box.innerHTML = `<p><b>Error ${r.status}:</b> ${esc(j.detail || 'could not start')}</p>`; btn.disabled = false; return; }
   const runId = j.run_id;
-  box.innerHTML = `<p><small>Run ${esc(runId)} in flight — streaming…</small></p><progress max="100" value="0"></progress><pre id="slow-log"></pre>
+  box.innerHTML = `<p><small>Run ${esc(runId)} in flight — streaming…</small></p><progress id="slow-prog" max="100" value="0"></progress><pre id="slow-log"></pre>
     <button class="danger" onclick="cancelSlowRun('${runId}')">■ KILL SWITCH — cancel this run now</button> <small id="slow-status"></small>`;
   const log = document.getElementById('slow-log');
+  const prog = document.getElementById('slow-prog');
+  let seen = 0;
   if(slowSource) slowSource.close();
   slowSource = new EventSource(j.stream_url);
   slowSource.onmessage = (ev) => {
-    const d = JSON.parse(ev.data);
+    let d;
+    try{ d = JSON.parse(ev.data); }catch(e){ return; }
     if(d.event === 'done'){
       slowSource.close();
+      if(prog) prog.value = 100;
       document.getElementById('slow-status').textContent = ' — finished: ' + d.status;
       btn.disabled = false;
-      fetch('/api/runs/'+runId).then(r=>r.json()).then(x=>{ if(x.result) showResult(x.result); });
+      fetch('/api/runs/'+runId).then(r=>r.json()).then(x=>{ if(x.result) showResult(x.result, true); }).catch(()=>{});
       return;
     }
-    if(d.agent && d.event){ log.textContent += d.agent + ' · ' + d.event + ' · ' + (d.detail||'') + '\\n'; log.scrollTop = log.scrollHeight; }
+    if(d.agent && d.event){
+      seen++;
+      // Progress bar climbs with every streamed step; 100 only on done.
+      if(prog) prog.value = Math.min(95, seen * 10);
+      log.textContent += d.agent + ' · ' + d.event + ' · ' + (d.detail||'') + '\\n'; log.scrollTop = log.scrollHeight;
+    }
   };
   slowSource.onerror = () => { slowSource.close(); btn.disabled = false; };
 }
@@ -620,8 +733,12 @@ async function loadRecent(){
     : '<small>No runs yet.</small>';
 }
 async function loadRun(id){
-  const r = await fetch('/api/runs/'+id); const j = await r.json();
-  if(j.result) showResult(j.result);
+  try{
+    const r = await fetch('/api/runs/'+id); const j = await r.json();
+    if(j.result) showResult(j.result, j.status !== 'running');
+  }catch(err){
+    document.getElementById('result').innerHTML = `<div class="card err"><b>Could not load run</b><p>${esc(err && err.message ? err.message : String(err))}</p></div>`;
+  }
 }
 async function loadPolicy(){
   const r = await fetch('/api/policy'); const j = await r.json();
