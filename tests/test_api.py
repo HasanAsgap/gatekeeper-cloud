@@ -181,6 +181,55 @@ def test_async_kill_switch_cancels_slow_run_mid_flight(tmp_path, monkeypatch):
     assert rec["result"]["verdict"] == "cancelled"
 
 
+def test_eager_cancel_flips_running_record_on_read(tmp_path, monkeypatch):
+    """Argon round-5 fix: a headless REST poller must see 'cancelled' at once
+    after the kill switch is set — even when NO worker thread ever wakes
+    (on Vercel serverless the frozen worker took ~13-14 s to notice)."""
+    monkeypatch.setenv("GATEKEEPER_RUNS_DIR", str(tmp_path))
+    store = get_store()
+    run_id = "eager-cancel-test-1"
+    store.mark_running(run_id, "slow test", "test:eager")
+    assert store.get_run(run_id)["status"] == "running"
+    store.mark_cancelled(run_id)
+    t0 = time.monotonic()
+    rec = store.get_run(run_id)
+    assert time.monotonic() - t0 < 2.0
+    assert rec["status"] == "cancelled"
+    assert rec["result"]["verdict"] == "cancelled"
+    # Idempotent: a second read stays cancelled, and the audit trail records it.
+    assert store.get_run(run_id)["status"] == "cancelled"
+    events = store.get_events(run_id)
+    assert any(e["event"] == "cancelled_eager" for e in events)
+
+
+def test_eager_cancel_leaves_uncancelled_running_alone(tmp_path, monkeypatch):
+    monkeypatch.setenv("GATEKEEPER_RUNS_DIR", str(tmp_path))
+    store = get_store()
+    run_id = "eager-cancel-test-2"
+    store.mark_running(run_id, "slow test", "test:eager")
+    assert store.get_run(run_id)["status"] == "running"
+    assert store.get_run(run_id)["status"] == "running"
+    assert store.get_run(run_id)["status"] == "running"
+
+
+def test_eager_cancel_visible_via_api_first_poll(tmp_path, monkeypatch):
+    """End-to-end: cancel a run that has NO worker thread at all (it was only
+    marked running in the store); the FIRST GET already reports cancelled.
+    Deliberately starts no slow-run thread, so no worker can linger into
+    later tests."""
+    monkeypatch.setenv("GATEKEEPER_RUNS_DIR", str(tmp_path))
+    store = get_store()
+    run_id = "eager-cancel-api-test-1"
+    store.mark_running(run_id, "slow test", "test:eager")
+    cancel = client.post(f"/api/runs/{run_id}/cancel")
+    assert cancel.status_code == 200
+    assert cancel.json()["cancelled"] is True
+    assert cancel.json()["known_run"] is True
+    rec = client.get(f"/api/runs/{run_id}").json()
+    assert rec["status"] == "cancelled", f"first poll after cancel: {rec.get('status')}"
+    assert rec["result"]["verdict"] == "cancelled"
+
+
 def test_stream_unknown_run_404s():
     resp = client.get("/api/runs/doesnotexist123/stream")
     assert resp.status_code == 404

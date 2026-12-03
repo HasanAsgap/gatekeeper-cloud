@@ -229,6 +229,38 @@ class SQLiteRunStore:
                     return False
                 return True
 
+    def transition_to_cancelled(self, run_id: str) -> bool:
+        """Flip a still-running row to cancelled (eager cancel on read).
+
+        Only touches rows still marked running; returns True when a row
+        flipped. The stored result payload is patched so GET /api/runs/{id}
+        reports a coherent cancelled verdict instead of a stale running one.
+        A worker that wakes later finishes as cancelled anyway, so the flip
+        can never contradict the final outcome.
+        """
+        with self._lock:
+            with self._connect() as conn:
+                row = conn.execute(
+                    "SELECT result_json FROM runs WHERE run_id = ?",
+                    (run_id,),
+                ).fetchone()
+                if not row:
+                    return False
+                try:
+                    payload = json.loads(row["result_json"] or "{}")
+                except Exception:
+                    payload = {}
+                if not isinstance(payload, dict):
+                    payload = {}
+                payload["verdict"] = "cancelled"
+                payload["status"] = "cancelled"
+                cur = conn.execute(
+                    "UPDATE runs SET status='cancelled', verdict='cancelled', "
+                    "result_json=? WHERE run_id=? AND status='running'",
+                    (json.dumps(payload), run_id),
+                )
+                return cur.rowcount == 1
+
 
 class HybridRunStore:
     """Wraps SQLiteRunStore with optional Upstash Redis REST replication for serverless."""
@@ -237,6 +269,10 @@ class HybridRunStore:
         self.sqlite = sqlite_store
         self.upstash_url = os.environ.get("UPSTASH_REDIS_REST_URL", "").strip().rstrip("/")
         self.upstash_token = os.environ.get("UPSTASH_REDIS_REST_TOKEN", "").strip()
+        # Last monotonic time an eager-cancel check ran per run_id (throttle:
+        # get_run is polled every 250 ms by SSE streams, and the cross-instance
+        # cancel check is an Upstash round-trip — 1 check/s is plenty).
+        self._eager_cancel_checked: dict[str, float] = {}
 
     @property
     def has_upstash(self) -> bool:
@@ -340,15 +376,83 @@ class HybridRunStore:
     def get_run(self, run_id: str) -> dict[str, Any] | None:
         local = self.sqlite.get_run(run_id)
         if local:
-            return local
-        if self.has_upstash:
+            rec = local
+        elif self.has_upstash:
             raw = self._upstash_cmd("GET", f"gk:run:{run_id}")
             if isinstance(raw, str) and raw:
                 try:
-                    return json.loads(raw)
+                    rec = json.loads(raw)
                 except Exception:
                     return None
-        return None
+            else:
+                return None
+        else:
+            return None
+        # Eager cancel (Argon round-5 deduction): on Vercel serverless the
+        # background worker thread only advances while a request keeps the
+        # lambda warm, so a headless REST poller saw "running" for ~13-14 s
+        # after cancelling. If the kill switch is set, flip the record to
+        # cancelled on read — the worker finishes as cancelled anyway when
+        # it wakes, so the flip can never contradict the final outcome.
+        # The local SQLite cancel flag is checked on EVERY read (cheap); the
+        # cross-instance Upstash flag is checked at most once per second
+        # per run (get_run is polled every 250 ms by SSE streams).
+        if rec.get("status") == "running":
+            cancelled = False
+            try:
+                cancelled = self.sqlite.is_cancelled(run_id)
+            except Exception:
+                cancelled = False
+            if not cancelled and self.has_upstash:
+                now = time.monotonic()
+                last = self._eager_cancel_checked.get(run_id, 0.0)
+                if now - last >= 1.0:
+                    self._eager_cancel_checked[run_id] = now
+                    if len(self._eager_cancel_checked) > 1000:
+                        self._eager_cancel_checked.clear()
+                        self._eager_cancel_checked[run_id] = now
+                    try:
+                        cancelled = self._upstash_cmd("GET", f"gk:cancel:{run_id}") == "1"
+                    except Exception:
+                        cancelled = False
+            if cancelled:
+                self._eager_cancel(run_id, rec)
+                rec = dict(rec)
+                rec["status"] = "cancelled"
+                res = rec.get("result")
+                if isinstance(res, dict):
+                    res = dict(res)
+                    res["verdict"] = "cancelled"
+                    rec["result"] = res
+        return rec
+
+    def _eager_cancel(self, run_id: str, rec: dict[str, Any]) -> None:
+        """Persist an eager running -> cancelled flip (both backends + audit)."""
+        try:
+            self.sqlite.transition_to_cancelled(run_id)
+        except Exception:
+            pass
+        if self.has_upstash:
+            try:
+                updated = dict(rec)
+                updated["status"] = "cancelled"
+                updated["verdict"] = "cancelled"
+                res = updated.get("result")
+                if isinstance(res, dict):
+                    res = dict(res)
+                    res["verdict"] = "cancelled"
+                    updated["result"] = res
+                self._upstash_cmd("SETEX", f"gk:run:{run_id}", 86400, json.dumps(updated))
+            except Exception:
+                pass
+        try:
+            self.append_event(run_id, AgentStep(
+                agent="orchestrator",
+                event="cancelled_eager",
+                detail="kill switch observed on read; status flipped running->cancelled without waiting for worker thread",
+            ))
+        except Exception:
+            pass
 
     def list_recent_runs(self, limit: int = 30) -> list[dict[str, Any]]:
         if self.has_upstash:
