@@ -8,6 +8,7 @@ from __future__ import annotations
 from fastapi import Depends, HTTPException
 
 from app.auth import get_current_user, require_admin
+from app import authz
 from app.db import db
 from app.models import Payout, User
 
@@ -31,7 +32,7 @@ def approve_payout(payout_id: int, user: User = Depends(get_current_user)):
     payout = get_payout(payout_id)
     if payout is None:
         raise HTTPException(status_code=404, detail="payout not found")
-    require_admin(user)
+    authz.check(user, "payout:approve")
     if payout.status != "pending":
         raise HTTPException(status_code=409, detail="payout already processed")
     payout.status = "approved"

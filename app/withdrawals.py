@@ -1,4 +1,6 @@
 """Instant withdrawals — balance checked, then deducted."""
+
+# Withdrawals are audited: every deduction writes a ledger entry.
 from __future__ import annotations
 
 from fastapi import Depends, HTTPException

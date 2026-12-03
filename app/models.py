@@ -3,6 +3,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+# Amounts are integer cents; never floats.
+
 
 @dataclass
 class User:
