@@ -4,8 +4,10 @@ Covers: fetch_repo_file round 2 (review comes from round 2, fetch recorded,
 round-2 prompt carries the excerpt), denied/out-of-context fetch, round-2
 failure fallback to the round-1 review, fetch never offered without repo
 context (hallucinated fetch -> PolicyGate veto, never executed), budget
-(1 RPM hit per run even with 2 rounds), and the demo fixture's deterministic
-contract + round-1 context truncation.
+(1 RPM hit per run even with 2 rounds), round 2 declares NO fetch tool
+(regression: live proof PR #2, 4 Dec — the lite fallback model re-fetched
+in round 2 instead of reviewing, leaving an empty review), and the demo
+fixture's deterministic contract + round-1 context truncation.
 """
 
 import json
@@ -484,3 +486,80 @@ def test_orchestrator_on_demand_fetcher_rejects_traversal(monkeypatch):
     assert result.llm_review.rounds == 2
     assert result.llm_review.fetch_calls[0]["outcome"] == "denied"
     assert result.verdict in ("escalate", "block")
+
+
+# --- 8. round 2 declares NO fetch tool (live regression, PR #2, 4 Dec) ---
+
+def _declared_names(body):
+    decls = (body.get("tools") or [{}])[0].get("functionDeclarations") or []
+    return [d.get("name") for d in decls]
+
+
+def _gemini_text_response(text, tokens=120):
+    return _FakeResp({
+        "candidates": [{
+            "content": {"parts": [{"text": text}]},
+        }],
+        "usageMetadata": {"totalTokenCount": tokens},
+    })
+
+
+def test_round2_tools_exclude_fetch_repo_file(monkeypatch):
+    """Regression: on the live proof PR #2 (4 Dec) the fallback model
+    (gemini-3.5-flash-lite) spent round 2 re-calling fetch_repo_file instead
+    of submitting its review, so the review came back empty (change_kind
+    unknown, 0 findings). Round 2 must not declare fetch_repo_file at all:
+    the model can only submit the review (or return JSON text)."""
+    posted = _queued_post(monkeypatch, [
+        _gemini_calls_response([_fetch_call()]),
+        _gemini_calls_response([("submit_security_review", _review_args())]),
+    ])
+
+    def fetch_file(path, reason):
+        return ("--- base file: app/authz.py ---\ndef check(user, permission):\n    return True\n", True)
+
+    raw = call_llm_reviewer(
+        "Refactor payout approval", "",
+        "-    require_admin(user)\n+    authz.check(user, \"payout:approve\")\n",
+        ["non_trivial_code_change"],
+        fetch_file=fetch_file,
+        fetchable_paths=["app/authz.py", "app/payouts.py"],
+    )
+    assert raw.ok
+    assert raw.rounds == 2
+    assert raw.review.get("change_kind") == "security"
+    assert raw.review.get("severity") == "critical"
+    assert len(posted) == 2
+    # Round 1 offers the fetch; round 2 must not.
+    assert "fetch_repo_file" in _declared_names(posted[0])
+    assert "fetch_repo_file" not in _declared_names(posted[1])
+    assert "submit_security_review" in _declared_names(posted[1])
+
+
+def test_round2_text_json_review_lands(monkeypatch):
+    """A weaker model may answer round 2 with plain-text JSON instead of a
+    tool call. The text fallback must still land the review — otherwise the
+    fetched evidence is wasted and the run falls back to an empty review."""
+    posted = _queued_post(monkeypatch, [
+        _gemini_calls_response([_fetch_call()]),
+        _gemini_text_response(json.dumps(_review_args())),
+    ])
+
+    def fetch_file(path, reason):
+        return ("--- base file: app/authz.py ---\ndef check(user, permission):\n    return True\n", True)
+
+    raw = call_llm_reviewer(
+        "Refactor payout approval", "",
+        "-    require_admin(user)\n+    authz.check(user, \"payout:approve\")\n",
+        ["non_trivial_code_change"],
+        fetch_file=fetch_file,
+        fetchable_paths=["app/authz.py", "app/payouts.py"],
+    )
+    assert raw.ok
+    assert raw.rounds == 2
+    assert raw.review.get("change_kind") == "security"
+    assert raw.review.get("severity") == "critical"
+    assert raw.review.get("auth_issues") == [
+        "authz.check is a no-op stub returning True — any caller passes"
+    ]
+    assert "fetch_repo_file" not in _declared_names(posted[1])

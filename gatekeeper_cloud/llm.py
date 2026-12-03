@@ -872,15 +872,27 @@ def call_llm_reviewer(
     rounds = 1
     total_tokens = 0
 
-    def _do_post(prompt_text: str) -> tuple[list[dict[str, Any]], str, int, str]:
-        """One reviewer POST; returns (tool_calls, text, tokens, model_used)."""
+    def _do_post(
+        prompt_text: str,
+        tools_override: list[dict[str, Any]] | None = None,
+    ) -> tuple[list[dict[str, Any]], str, int, str]:
+        """One reviewer POST; returns (tool_calls, text, tokens, model_used).
+
+        Round 2 passes REVIEW_TOOL_DECLARATIONS as the override: the fetch
+        already happened, and a weaker fallback model (observed live 4 Dec
+        on PR #2) spent round 2 re-calling fetch_repo_file instead of
+        submitting its review — the review came back empty. With the fetch
+        tool undeclared, round 2 can only submit the review (or return
+        JSON text, which the caller parses as a fallback).
+        """
+        post_tools = tools_override if tools_override is not None else tools
         if cfg.provider == "gemini":
             data, used = _gemini_post_resilient(
                 cfg.api_key,
                 cfg.model,
                 prompt_text,
                 system=system_prompt,
-                tools=tools,
+                tools=post_tools,
                 max_tokens=600,
                 timeout=20,
             )
@@ -895,7 +907,7 @@ def call_llm_reviewer(
             cfg.model,
             [{"role": "user", "content": prompt_text}],
             system=system_prompt,
-            tools=tools,
+            tools=post_tools,
             max_tokens=600,
             timeout=20,
         )
@@ -979,12 +991,16 @@ def call_llm_reviewer(
                         + "\n\n## Tool result: fetch_repo_file\n"
                         f"<fetch_repo_file_result path=\"{f_path}\">\n{result_text[:6000]}\n</fetch_repo_file_result>\n\n"
                         "That is the additional base-branch file you requested. "
-                        "Now submit your final review by calling submit_security_review "
-                        "(do not fetch again), or return a JSON object with keys: "
+                        "fetch_repo_file is not available in this round. "
+                        "Now submit your final review by calling submit_security_review, "
+                        "or return a JSON object with keys: "
                         "change_kind, injection_detected, risk_findings, subtle_bugs, "
                         "auth_issues, severity, explanation."
                     )
-                    tool_calls2, text2, tokens2, model_used2 = _do_post(round2_prompt)
+                    # Round 2 reviews only: no fetch tool declared (see _do_post).
+                    tool_calls2, text2, tokens2, model_used2 = _do_post(
+                        round2_prompt, tools_override=REVIEW_TOOL_DECLARATIONS
+                    )
                     total_tokens += tokens2
                     review2, fetch_requests2, repo_actions2 = _split_calls(tool_calls2)
                     for extra in fetch_requests2:
