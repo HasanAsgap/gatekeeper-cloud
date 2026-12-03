@@ -643,28 +643,33 @@ class LLMReviewerAgent:
         repo_context: str = "",
         budget_counted: bool = False,
         repo_context_items: list[dict[str, Any]] | None = None,
+        repo_fetcher: Callable[[str], tuple[str, bool]] | None = None,
     ) -> tuple[LLMReviewResult, list[Signal], list[AgentStep], list[GateCheckRecord]]:
         trace: list[AgentStep] = []
         new_signals: list[Signal] = []
         gate_records: list[GateCheckRecord] = []
 
-        # Multi-turn fetch (Fase 2): the model may read ONE extra file, but
-        # ONLY a file that is already in the PolicyGate-approved repo context
-        # (the ≤3 base files fetched for this run). Every fetch is gate-checked
-        # and traced; anything else is denied with the available list. Runs
-        # without repo context never get a fetch callback, so the tool is
-        # never even offered to the model there.
+        # Multi-turn fetch (Fase 2 + on-demand): the model may read ONE extra
+        # file, but ONLY after a PolicyGate READ_FILE check. First choice is
+        # a file already in the PolicyGate-approved repo context (the ≤3 base
+        # files fetched for this run); when ``repo_fetcher`` is given (live
+        # GitHub PR runs), ONE other path from the SAME repository may be
+        # fetched live from the GitHub Contents API instead — still bounded
+        # to one file, one extra round, same RPM budget. Every fetch is
+        # gate-checked and traced; anything else is denied with the available
+        # list. Runs without repo context and without a fetcher never get a
+        # fetch callback, so the tool is never even offered to the model there.
         fetch_cb: Callable[[str, str], tuple[str, bool]] | None = None
         fetchable_paths: list[str] = []
+        context_by_path: dict[str, str] = {}
         if repo_context_items:
-            context_by_path: dict[str, str] = {}
             for item in repo_context_items:
                 p = str(item.get("path", "") or "")
                 ex = str(item.get("excerpt", "") or "")
                 if p and ex and p not in context_by_path:
                     context_by_path[p] = ex
             fetchable_paths = sorted(context_by_path)
-        if fetchable_paths:
+        if fetchable_paths or repo_fetcher is not None:
             def fetch_file(path: str, reason: str) -> tuple[str, bool]:
                 ok, why = self.gate.check(
                     "llm_reviewer", Action.READ_FILE,
@@ -689,6 +694,42 @@ class LLMReviewerAgent:
                         False,
                     )
                 excerpt = context_by_path.get(path)
+                if excerpt is None and repo_fetcher is not None:
+                    # On-demand: fetch ONE other path from the same repo live
+                    # (the fetcher enforces repo scoping, code extensions,
+                    # and size caps; a failure degrades to the same ERROR the
+                    # model already sees for out-of-context paths).
+                    try:
+                        fetched, ok_fetch = repo_fetcher(path)
+                    except Exception as exc:  # never let a fetch break the run
+                        fetched, ok_fetch = "", False
+                        trace.append(AgentStep(
+                            agent="llm_reviewer",
+                            event="fetch_repo_file",
+                            detail=f"{path} — on-demand fetch error: {type(exc).__name__}",
+                        ))
+                    if ok_fetch and fetched:
+                        clean = redact_secrets(fetched)[:6000]
+                        trace.append(AgentStep(
+                            agent="llm_reviewer",
+                            event="fetch_repo_file",
+                            detail=f"{path} — allowed, on-demand GitHub fetch, {len(clean)} chars returned for round 2",
+                        ))
+                        return (f"--- base file: {path} ---\n{clean}", True)
+                    trace.append(AgentStep(
+                        agent="llm_reviewer",
+                        event="fetch_repo_file",
+                        detail=(
+                            f"{path} — on-demand fetch failed (not a readable "
+                            f"code file in this repo); available: {', '.join(fetchable_paths) or 'none'}"
+                        ),
+                    ))
+                    return (
+                        f"ERROR: {path} could not be fetched from this repository "
+                        f"(not a readable code file). "
+                        f"Available files: {', '.join(fetchable_paths) or 'none'}.",
+                        False,
+                    )
                 if excerpt is None:
                     trace.append(AgentStep(
                         agent="llm_reviewer",
@@ -724,6 +765,7 @@ class LLMReviewerAgent:
             budget_counted=budget_counted,
             fetch_file=fetch_cb,
             fetchable_paths=fetchable_paths,
+            fetch_on_demand=repo_fetcher is not None,
         )
         if not raw.ok:
             result = LLMReviewResult(

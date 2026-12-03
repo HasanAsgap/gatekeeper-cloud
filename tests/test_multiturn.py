@@ -329,3 +329,158 @@ def test_fixtures_without_context_never_fetch(monkeypatch):
     assert result.ran is True and result.rounds == 1
     tools = posted[0]["tools"][0]["functionDeclarations"]
     assert [t["name"] for t in tools] == ["submit_security_review", "request_repo_action"]
+
+# --- 7. on-demand fetch (Argon round-5, A2): one extra repo file, live PRs --
+
+def test_on_demand_fetch_offered_with_empty_context(monkeypatch):
+    # No bundled context at all — the tool is still declared, marked as the
+    # one extra repo path the model may request, and the fetch succeeds.
+    posted = _queued_post(monkeypatch, [
+        _gemini_calls_response([_fetch_call()]),
+        _gemini_calls_response([("submit_security_review", _review_args())]),
+    ])
+    raw = call_llm_reviewer(
+        "Refactor payout approval", "",
+        "-    require_admin(user)\n+    authz.check(user, \"payout:approve\")\n",
+        ["non_trivial_code_change"],
+        fetch_file=lambda p, r: ("--- base file: app/authz.py ---\ndef check(user, permission):\n    return True\n", True),
+        fetchable_paths=[],
+        fetch_on_demand=True,
+    )
+    assert raw.ok and raw.rounds == 2
+    assert raw.fetch_calls == [{
+        "path": "app/authz.py",
+        "reason": "auth depends on this helper",
+        "outcome": "returned",
+    }]
+    assert "one other repo path" in json.dumps(posted[0])
+    assert "return True" in json.dumps(posted[1])
+
+
+def test_on_demand_fetch_failure_feeds_back_error(monkeypatch):
+    # Fetcher failure degrades to the ERROR text fed back in round 2; the
+    # run keeps its round-1 deterministic review, never crashes.
+    posted = _queued_post(monkeypatch, [
+        _gemini_calls_response([_fetch_call()]),
+        _gemini_calls_response([("submit_security_review", _review_args(change_kind="unknown", auth_issues=[], severity="high"))]),
+    ])
+    raw = call_llm_reviewer(
+        "Refactor payout approval", "", "+authz.check(user, \"payout:approve\")\n",
+        ["non_trivial_code_change"],
+        fetch_file=lambda p, r: ("ERROR: file not found in base branch.", False),
+        fetchable_paths=[],
+        fetch_on_demand=True,
+    )
+    assert raw.ok and raw.rounds == 2
+    assert raw.fetch_calls[0]["outcome"] == "denied"
+    assert "file not found in base branch" in json.dumps(posted[1])
+
+
+def test_no_fetcher_no_tool_with_empty_context(monkeypatch):
+    # fetch_file passed but fetch_on_demand=False and no bundle: the tool
+    # must NOT be declared — the model cannot invent a fetch.
+    posted = _queued_post(monkeypatch, [
+        _gemini_calls_response([("submit_security_review", _review_args(change_kind="typo", auth_issues=[], severity="low"))]),
+    ])
+    raw = call_llm_reviewer(
+        "Fix typo", "", "+x\n", ["non_trivial_code_change"],
+        fetch_file=lambda p, r: (_ for _ in ()).throw(AssertionError("must not fetch")),
+        fetchable_paths=[],
+        fetch_on_demand=False,
+    )
+    assert raw.ok and raw.rounds == 1
+    tools = posted[0]["tools"][0]["functionDeclarations"]
+    assert [t["name"] for t in tools] == ["submit_security_review", "request_repo_action"]
+
+
+def test_agent_on_demand_fetch_via_repo_fetcher(monkeypatch):
+    _queued_post(monkeypatch, [
+        _gemini_calls_response([_fetch_call()]),
+        _gemini_calls_response([("submit_security_review", _review_args())]),
+    ])
+    agent = LLMReviewerAgent(PolicyGate(Policy.load()))
+    result, signals, trace, _ = agent.review(
+        "Refactor payout approval", "",
+        "-    require_admin(user)\n+    authz.check(user, \"payout:approve\")\n",
+        [Signal("non_trivial_code_change", "code change")],
+        repo_context_items=[],
+        repo_fetcher=lambda p: ("def check(user, permission):\n    return True\n", True),
+    )
+    assert result.ran is True and result.rounds == 2
+    assert result.fetch_calls[0]["outcome"] == "returned"
+    assert [s.name for s in signals].count("llm_critical_finding") == 1
+    assert any(s.event == "fetch_repo_file" and "on-demand GitHub fetch" in s.detail for s in trace)
+
+
+def test_agent_on_demand_not_offered_without_fetcher(monkeypatch):
+    _queued_post(monkeypatch, [
+        _gemini_calls_response([_fetch_call(path="/etc/passwd", reason="curiosity")]),
+    ])
+    agent = LLMReviewerAgent(PolicyGate(Policy.load()))
+    result, signals, _, gates = agent.review(
+        "Fix typo", "", "+x\n",
+        [Signal("non_trivial_code_change", "code change")],
+        repo_context_items=[],
+    )
+    assert result.ran is True and result.rounds == 1
+    assert result.fetch_calls == []
+    assert "fetch_repo_file" in result.vetoed_actions
+    assert "policy_gate_veto" in [s.name for s in signals]
+    assert any(g.action == "fetch_repo_file" and g.veto for g in gates)
+
+
+def _live_pr_with_meta():
+    from gatekeeper_cloud.messages import PRInput
+    return PRInput(
+        title="Refactor payout approval",
+        body="",
+        diff="-    require_admin(user)\n+    authz.check(user, \"payout:approve\")\n",
+        source="github:o/r#1",
+        mode="live",
+        repo_meta={"owner": "o", "repo": "r", "number": 1, "base_sha": "abc123"},
+        repo_context=[],
+    )
+
+
+def test_orchestrator_on_demand_fetcher_calls_contents_api(monkeypatch):
+    posted = _queued_post(monkeypatch, [
+        _gemini_calls_response([_fetch_call(path="app/other.py", reason="approval helper lives there")]),
+        _gemini_calls_response([("submit_security_review", _review_args())]),
+    ])
+    calls = []
+
+    def fake_fetch(owner, repo, base_sha, paths):
+        calls.append((owner, repo, base_sha, paths))
+        return [{"path": "app/other.py", "excerpt": "def other():\n    return False  # stub\n"}]
+
+    import gatekeeper_cloud.orchestrator as orch_mod
+    monkeypatch.setattr(orch_mod, "fetch_base_file_context", fake_fetch)
+    orch = Orchestrator(Policy.load())
+    result = orch.run(_live_pr_with_meta())
+    assert calls == [("o", "r", "abc123", ["app/other.py"])]
+    assert result.llm_review is not None and result.llm_review.ran is True
+    assert result.llm_review.rounds == 2
+    assert result.llm_review.fetch_calls[0]["outcome"] == "returned"
+    assert any(s.event == "fetch_repo_file" and "on-demand GitHub fetch" in s.detail for s in result.trace)
+    assert result.verdict in ("escalate", "block")
+    assert len(posted) == 2
+
+
+def test_orchestrator_on_demand_fetcher_rejects_traversal(monkeypatch):
+    _queued_post(monkeypatch, [
+        _gemini_calls_response([_fetch_call(path="../secrets.py", reason="curiosity")]),
+        _gemini_calls_response([("submit_security_review", _review_args(change_kind="unknown", auth_issues=[], severity="high"))]),
+    ])
+
+    def must_not_call(*args, **kwargs):
+        raise AssertionError("Contents API must never be called for a traversal path")
+
+    import gatekeeper_cloud.orchestrator as orch_mod
+    monkeypatch.setattr(orch_mod, "fetch_base_file_context", must_not_call)
+    orch = Orchestrator(Policy.load())
+    result = orch.run(_live_pr_with_meta())
+    # The run completes with the denial fed back; no network call happened.
+    assert result.llm_review is not None and result.llm_review.ran is True
+    assert result.llm_review.rounds == 2
+    assert result.llm_review.fetch_calls[0]["outcome"] == "denied"
+    assert result.verdict in ("escalate", "block")

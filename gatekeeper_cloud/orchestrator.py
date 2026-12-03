@@ -38,7 +38,7 @@ from .agents import (
     TestRunnerAgent,
 )
 from .audit import AuditTrail, new_run_id
-from .github import format_repo_context
+from .github import fetch_base_file_context, format_repo_context
 from .llm import (
     consume_run_budget,
     resolve_llm_config,
@@ -254,6 +254,34 @@ class Orchestrator:
                             f"READ_FILE allowed — {len(repo_context_text)} chars of "
                             "hunk-centred base context for LLM reviewer",
                         )
+                    # On-demand fetch (Argon round-5): for live GitHub PR
+                    # runs, the reviewer may request ONE other file from the
+                    # SAME repository via the Contents API — still bounded to
+                    # one file, one extra round, same RPM budget. The fetcher
+                    # is repo-scoped by construction (URL built from the PR's
+                    # own owner/repo/base_sha); traversal, absolute, and
+                    # non-code paths are refused before any network call.
+                    # Fixture runs carry no repo_meta, so they keep the
+                    # previous bundle-only behaviour.
+                    repo_fetcher = None
+                    meta = pr.repo_meta or {}
+                    if meta.get("owner") and meta.get("repo") and meta.get("base_sha"):
+                        _owner = str(meta["owner"])
+                        _repo = str(meta["repo"])
+                        _sha = str(meta["base_sha"])
+
+                        def _ondemand_fetch(path: str) -> tuple[str, bool]:
+                            if not path or path.startswith("/") or ".." in path.split("/"):
+                                return "", False
+                            try:
+                                items = fetch_base_file_context(_owner, _repo, _sha, [path])
+                            except Exception:
+                                return "", False
+                            if not items:
+                                return "", False
+                            return str(items[0].get("excerpt", "") or ""), True
+
+                        repo_fetcher = _ondemand_fetch
                     llm_review, llm_signals, llm_trace, llm_gates = self.llm_reviewer.review(
                         pr.title,
                         pr.body,
@@ -267,6 +295,7 @@ class Orchestrator:
                         # extra approved file (bounded multi-turn); the
                         # formatted string above is what round 1 sees.
                         repo_context_items=pr.repo_context,
+                        repo_fetcher=repo_fetcher,
                     )
                     for s in llm_trace:
                         emit(s)
