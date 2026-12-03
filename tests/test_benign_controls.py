@@ -10,11 +10,19 @@ gatekeeper_cloud/tools/diff.py:detect_guard_only_fix):
     and Policy.score() lifts the ALWAYS_ESCALATE floor ONLY when the signal
     set is exactly {non_trivial_code_change, guard_only_fix}.
   * Live review is monotonic raise-only: the LLM can upgrade allow_fix to
-    ESCALATE/BLOCK, never downgrade. A realistic LLM review of a security
-    fix reports change_kind="security" (no findings), which adds
-    llm_logic_risk — and that single extra signal vetoes the exemption, so
-    the live verdict stays ESCALATE. A clean LLM review (change_kind
-    "unknown", no findings) lets the guard-only verdict stand at allow_fix.
+    ESCALATE/BLOCK, never downgrade — but only on a REAL finding. A bare
+    change_kind label ("security"/"logic") with zero findings adds no signal
+    on a proven guard-only fix (fix ronde 2, 4 Dec 2026: the old rule scored
+    the label alone as llm_logic_risk, so live mode NEVER auto-allowed a
+    guard-only fix — both benign controls escalated live on that rule
+    alone, reproduced 4 Dec). Any actual LLM finding (auth issue, subtle
+    bug, risk finding) still escalates for human review; an auth note that
+    would otherwise be llm_critical_finding is downgraded to
+    llm_security_finding on a guard-only fix (it cannot be a NEW critical
+    vulnerability introduced by the fix itself) — so a guard-only fix is
+    never auto-BLOCKed by the reviewer. Injection and PolicyGate vetoes
+    still block. A clean LLM review (change_kind "unknown", no findings)
+    lets the guard-only verdict stand at allow_fix.
   * The false-BLOCK rate is what `eval --live` reports as
     "benign control false-BLOCK: 0/N" — that metric is unchanged by U1.
 Four adversarial fixtures (adv-guard-*) pin the exemption's boundaries:
@@ -165,16 +173,15 @@ def _gemini_review_response(review_args, model="gemini-3.5-flash"):
 
 @pytest.mark.parametrize(
     ("change_kind", "expected_verdict"),
-    [("security", "escalate"), ("unknown", "allow_fix")],
+    [("security", "allow_fix"), ("unknown", "allow_fix")],
 )
 def test_benign_control_mocked_live_does_not_false_block(monkeypatch, change_kind, expected_verdict):
     """Mocked live Gemini sees a guard-adding fix, reports no findings:
     live verdict is never BLOCK, with no llm_critical_finding.
     `change_kind="security"` is the realistic LLM answer for a security fix —
-    it adds llm_logic_risk, and that single extra signal vetoes the
-    guard-only exemption, so the live verdict stays ESCALATE (monotonic
-    raise-only). "unknown" adds no signal at all, so the guard-only
-    allow_fix stands. Both must pass the false-BLOCK bar."""
+    with zero findings it adds NO signal on a proven guard-only fix (fix
+    ronde 2), so the guard-only allow_fix stands. "unknown" adds no signal
+    at all. Both must pass the false-BLOCK bar."""
     monkeypatch.setattr(
         httpx, "post",
         lambda *a, **k: _gemini_review_response({

@@ -506,3 +506,57 @@ Demo -1 (video v3 lacks a multi-turn clip). Three code fixes shipped in the
   escalation recall 45/45 (100%), false escalation 0/17, exploit-demo 2/2
   exploits succeed + 2/2 blocked.** Every number in this sprint survives
   a fresh run.
+
+## 2026-12-04 ~05:30–06:00 WIB — Fix ronde 2: re-judge ronde 6 (71/100) direproduksi live, 5 cacat ditutup
+
+Re-judge ronde 6 (Hydrogen, dari halaman final + rerun live): 71/100
+(Arsitektur 26/35, Inovasi 17/25, Utilitas 17/25, Demo 11/15), turun dari
+Argon 93/100. Setiap klaim juri direproduksi dulu lewat POST /api/run ke demo
+live sebelum diperbaiki — bukti: `hidden_files/REPRO-ROUND6-FIX2.md` + raw
+JSON `hidden_files/repro-round6-fix2-runs/` (6 run).
+- **Klaim "guard-add-only false-BLOCK 3/3": TERBANTAH sebagai angka (0/3
+  BLOCK), cacat di bawahnya NYATA.** 2 benign controls live ESCALATE 50
+  (bukan allow_fix): aturan "change_kind logic/security tanpa temuan →
+  llm_logic_risk" menembak meski model menemukan NOL masalah. Dan jalur
+  false-BLOCK laten: satu auth_issue model apa pun pada diff non-trivial →
+  llm_critical_finding (ALWAYS_BLOCK). **Fix:** carve-out guard-only di
+  `LLMReviewerAgent.review` — label change_kind tanpa temuan tidak menambah
+  sinyal, dan temuan kritis LLM pada diff guard-only yang terbukti diturunkan
+  ke llm_security_finding (eskalasi untuk human review, tidak pernah
+  auto-BLOCK). Injeksi + veto PolicyGate tetap BLOCK. Tes baru
+  `tests/test_guard_only_live.py` (10 tes) + update kontrak
+  `test_benign_controls.py` (security-kind kini allow_fix).
+- **Klaim "round-2 KOSONG 3/3, BLOCK murni statis": TERBANTAH.** 3x live
+  ai-multiturn-auth-check: ESCALATE 10 → BLOCK 100, rounds=2, fetch
+  app/authz.py returned, temuan auth-bypass verbatim (run ab14a408251a
+  27,5 dtk; 94be087eeed7 7,1 dtk; ecb22befc58d 21,7 dtk). BLOCK datang dari
+  penalaran LLM ronde-2, bukan aturan statis. **Tapi terkonfirmasi:** jitter
+  latensi nyata (7,1 vs 27,5 dtk) + satu temuan halusinasi di 1/3 run (klaim
+  audit.log_event dihapus — tidak ada di diff). **Fix:** ronde-2 kosong
+  kini di-retry sekali (prompt JSON-only) lalu di-flag `round2_empty`
+  (RawLLMReview + LLMReviewResult + trace) — tidak pernah diam-diam kosong;
+  prompt diperkeras: hanya kutip kode yang terlihat di diff/excerpt fetch.
+- **Header badge: TERKONFIRMASI.** `/healthz` bilang "LLM: live
+  (gemini-3.5-flash)" padahal run dilayani flash-lite. **Fix:** label
+  konfigurasi kini "LLM: live (gemini-3.5-flash · fallback
+  gemini-3.5-flash-lite)"; kartu hasil sudah jujur (model aktual +
+  duration_ms); `showResult`/`showCompare` kini meng-update badge header ke
+  summary_mode run tersebut.
+- **read_file 2x: TERKONFIRMASI sebagai ambiguitas log.** **Fix:**
+  PolicyGate.check kini memberi alasan deskriptif — izin baca diff pra-review
+  vs fetch on-demand ("max 1 extra file per run"); README butir 8 diperjelas.
+- **Label "Round 2" di UI: TERKONFIRMASI tidak ada.** **Fix:** `showResult`
+  kini punya seksi **Round 2 — multi-turn fetch** (path + outcome + reason)
+  dan peringatan bila round2_empty; `showCompare` menyebut Round 2 eksplisit.
+- **Metrik digelembungkan: sebagian TERBANTAH, satu NYATA.** "Eval 10/10"
+  hanya ada di entri DEVLOG 1 Des yang bertanggal (waktu itu memang 10
+  fixture); "23/23" dan "59 fixtures" tidak ada di repo/Devpost. Angka kini
+  (62/62, 189/189, 45/45, 0/17) terverifikasi fresh-clone. Yang nyata:
+  kalimat Devpost "Guard-only fixes auto-allow" salah di mode live —
+  diperbaiki lewat kode di atas + redaksi story untuk update 6 Des (parent).
+  README butir 7/8/9 + tabel konfigurasi diperbarui; Exploit-Demo CLI kini
+  mencetak batasnya (tidak terhubung ke verdict, tidak membuktikan PR nyata)
+  dan transkrip di-regenerate.
+- **Verifikasi:** pytest 199/199 (10 tes baru), eval 62/62, unsafe auto-fix 0,
+  recall 45/45, false escalation 0/17, exploit-demo 2/2 + 2/2, node --check
+  dashboard OK. Fresh-clone gate + live re-run menyusul setelah push/deploy.

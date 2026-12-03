@@ -241,7 +241,7 @@ class Orchestrator:
             elif llm_review is not None and llm_review.rate_limited:
                 pass  # budget already refused above; nothing to call.
             else:
-                ok_llm, why_llm = gate_check("llm_reviewer", Action.READ_FILE, {"source": pr.source})
+                ok_llm, why_llm = gate_check("llm_reviewer", Action.READ_FILE, {"source": pr.source, "purpose": "review-diff"})
                 if ok_llm:
                     repo_context_text = format_repo_context(pr.repo_context) if pr.repo_context else ""
                     if repo_context_text:

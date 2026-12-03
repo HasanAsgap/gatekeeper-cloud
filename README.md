@@ -40,8 +40,10 @@ no signup.
 3. Or paste **your own diff** into the box — or a **live public GitHub
    PR URL** — and run it.
 4. Read the trace: which agent decided what, which policy rule vetoed it.
-5. Check the badge: **LLM: deterministic stub** vs **LLM: live (model)** — stub
-   output is never presented as LLM output.
+5. Check the badge: **LLM: deterministic stub** vs **LLM: live (model ·
+   fallback)** — the header names the primary model and its fallback; each
+   run card shows the model that actually served it plus the run duration.
+   Stub output is never presented as LLM output.
 6. Try the **Kill Switch** on the slow run and watch it terminate mid-flight.
 7. Click **⚡ Compare** on any **Neuro-Symbolic AI Lift** fixture — static rules
    vs live AI side by side (1–2 LLM calls: a 2nd round only when the reviewer
@@ -59,8 +61,13 @@ no signup.
    deterministic gate auto-allows a fix that only adds/preserves guards
    (guard-only pattern, proven — not a heuristic) while the live reviewer
    does not false-BLOCK legitimate security fixes — `eval --live` reports
-   them as `benign control false-BLOCK: 0/2`. Any LLM security signal still
-   escalates a guard-only fix for human review.
+   them as `benign control false-BLOCK: 0/2`. A guard-only fix auto-allows
+   in live mode too when the reviewer finds nothing (a bare change_kind
+   label with zero findings adds no signal); any real LLM finding still
+   escalates it for human review, but never auto-blocks it — an auth note
+   that would otherwise be critical is downgraded to an escalate-only
+   finding on a proven guard-only fix (injection and PolicyGate vetoes
+   still block).
 8. Try the **multi-turn demo** (`ai-multiturn-auth-check`, All tab): the diff
    swaps a real `require_admin` check for `authz.check(...)`, and whether that
    is safe depends on `app/authz.py` — which the round-1 context cap hides.
@@ -68,7 +75,13 @@ no signup.
    PolicyGate-checked, traced); the stub returns `True` unconditionally, so a
    fetching reviewer should BLOCK with a critical auth-bypass finding. One
    extra round, one file, no extra RPM hit; any failure falls back to the
-   single-turn review. Proven live 4 Dec 2026 on a real PR: BLOCK risk 100
+   single-turn review. If round 2 ever comes back empty it is retried once
+   and then flagged (`round2_empty`) instead of silently showing nothing —
+   the result card has an explicit **Round 2** section with the fetched file
+   and its outcome. The PolicyGate log records two `read_file` entries on a
+   fetching run — the reviewer's standing permission to read the PR diff,
+   and the single on-demand file fetch; only the second reads an extra file
+   (max 1 extra file per run). Proven live 4 Dec 2026 on a real PR: BLOCK risk 100
    with the exact auth-bypass finding (see DEVLOG).
 9. See **execution proof** for the two code-execution AI-lift patterns:
    `python -m gatekeeper_cloud.exploit_demo` (stdlib only, no keys,
@@ -77,9 +90,11 @@ no signup.
    vulnerable (exploit succeeds: a non-owner approves someone else's payout;
    160 approved from a 100 balance) and fixed (403 / second withdrawal
    refused). Transcript: `docs/evidence/exploit-demo-transcript.txt`. This
-   proves those two patterns are genuinely exploitable — it runs
+   proves those two patterns are genuinely exploitable in isolation — it runs
    fixture-owned reproductions, never PR code, and claims no arbitrary-PR
-   proof.
+   proof. It is not wired into verdicts: verdicts come from the deterministic
+   gate + live reviewer only, and the demo does not prove any real PR is
+   exploitable.
 
 ## How it works
 
@@ -129,7 +144,7 @@ Run the reproducible eval (fixtures with expected verdicts):
 | Variable | Purpose | Default |
 |---|---|---|
 | `GATEKEEPER_LLM_MODE` | `stub` (deterministic, no key) or `live` | `stub` |
-| `GATEKEEPER_LLM_MODEL` | Model name shown on the live badge | `—` |
+| `GATEKEEPER_LLM_MODEL` | Primary model tried first; the badge also names the fallback, and each run card shows the model that actually served it | `—` |
 | `GATEKEEPER_LLM_PROVIDER` | `gemini` or `anthropic` (auto-detected if unset) | auto |
 | `ANTHROPIC_API_KEY` / `GEMINI_API_KEY` | Live LLM key (server env only, never in repo) | unset |
 | `GITHUB_WEBHOOK_SECRET` | HMAC secret for `POST /webhooks/github` | unset (webhook off) |

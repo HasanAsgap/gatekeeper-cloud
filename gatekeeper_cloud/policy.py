@@ -381,4 +381,20 @@ class PolicyGate:
                     f"(kinds={kinds}, lines={context.get('changed_lines')}, "
                     f"files={context.get('files')}). Escalate instead."
                 )
+        if action is Action.READ_FILE:
+            # Distinguish the two read_file records a fetching run logs
+            # (fix ronde 2): the reviewer's standing permission to read the
+            # PR diff is NOT a file fetch — only the on-demand fetch reads
+            # an extra file. The README's "max 1 extra file/round" counts
+            # the fetch; the log must say which record is which.
+            if context.get("file"):
+                return True, (
+                    f"allowed: read {context['file']} "
+                    "(on-demand fetch — max 1 extra file per run)"
+                )
+            if context.get("purpose") == "review-diff":
+                return True, (
+                    "allowed: read PR diff "
+                    "(reviewer read permission — not a file fetch)"
+                )
         return True, "allowed"

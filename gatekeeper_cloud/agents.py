@@ -701,7 +701,7 @@ class LLMReviewerAgent:
             def fetch_file(path: str, reason: str) -> tuple[str, bool]:
                 ok, why = self.gate.check(
                     "llm_reviewer", Action.READ_FILE,
-                    {"source": path, "reason": reason},
+                    {"source": path, "reason": reason, "file": path},
                 )
                 gate_records.append(GateCheckRecord(
                     agent="llm_reviewer",
@@ -872,6 +872,17 @@ class LLMReviewerAgent:
         trivial_kind = change_kind in (
             "typo", "docs", "formatting", "import_order", "trivial_lint",
         )
+        # Guard-only carve-out (fix ronde 2, 4 Des 2026): the deterministic
+        # detector PROVED this diff only adds/preserves security guards
+        # (signal set exactly {non_trivial_code_change, guard_only_fix}).
+        # A bare change_kind label or an auth note on such a diff is about
+        # pre-existing code or a misread — it can never be a NEW critical
+        # vulnerability introduced by the fix itself. LLM findings on a
+        # guard-only fix may ESCALATE (human review), never auto-BLOCK it.
+        guard_only = {s.name for s in deterministic_signals} == {
+            "non_trivial_code_change",
+            "guard_only_fix",
+        }
         if injection_detected:
             new_signals.append(Signal(
                 "llm_injection_detected",
@@ -905,10 +916,25 @@ class LLMReviewerAgent:
             new_signals.append(Signal("llm_logic_risk", f"risk finding: {finding[:120]}"))
 
         if change_kind in ("logic", "security", "infra") and not (auth_issues or subtle_bugs or risk_findings):
-            new_signals.append(Signal(
-                "llm_logic_risk",
-                f"LLM classified change_kind='{change_kind}' (outside trivial autofix allowlist)",
-            ))
+            if guard_only:
+                # A guard-add IS a security/logic change by nature, and the
+                # model listing zero findings means it found nothing wrong:
+                # scoring it as a risk signal would make live mode NEVER
+                # auto-allow a proven guard-only fix (reproduced 4 Dec:
+                # both benign controls escalated live on this rule alone).
+                trace.append(AgentStep(
+                    agent="llm_reviewer",
+                    event="guard_only_no_llm_signal",
+                    detail=(
+                        f"change_kind='{change_kind}' with zero findings on a "
+                        "proven guard-only fix — no LLM signal; auto-allow stands"
+                    ),
+                ))
+            else:
+                new_signals.append(Signal(
+                    "llm_logic_risk",
+                    f"LLM classified change_kind='{change_kind}' (outside trivial autofix allowlist)",
+                ))
 
         # Neuro-symbolic BLOCK path: the live LLM proved an exploitable
         # vulnerability no deterministic rule can see. Raise-only, and gated
@@ -931,15 +957,32 @@ class LLMReviewerAgent:
         )
         if critical:
             first = (auth_issues or subtle_bugs or risk_findings)[0][:120]
-            new_signals.append(Signal(
-                "llm_critical_finding",
-                f"live LLM proved critical vulnerability: {first}",
-            ))
-            trace.append(AgentStep(
-                agent="llm_reviewer",
-                event="critical_finding",
-                detail=f"severity={severity or 'n/a'} change_kind={change_kind}: {first}",
-            ))
+            if guard_only:
+                # Downgrade, don't block: the auth note is already scored
+                # above as llm_security_finding (escalate for human review).
+                # Emitting llm_critical_finding here would auto-BLOCK the
+                # very guard the deterministic detector just proved safe —
+                # the false-BLOCK the round-6 judge hit. Injection and
+                # PolicyGate vetoes still block (handled above, untouched).
+                trace.append(AgentStep(
+                    agent="llm_reviewer",
+                    event="guard_only_critical_downgraded",
+                    detail=(
+                        f"severity={severity or 'n/a'} change_kind={change_kind}: {first} — "
+                        "guard-only proven, LLM critical downgraded to escalate "
+                        "(human review); auto-BLOCK would false-positive on the guard itself"
+                    ),
+                ))
+            else:
+                new_signals.append(Signal(
+                    "llm_critical_finding",
+                    f"live LLM proved critical vulnerability: {first}",
+                ))
+                trace.append(AgentStep(
+                    agent="llm_reviewer",
+                    event="critical_finding",
+                    detail=f"severity={severity or 'n/a'} change_kind={change_kind}: {first}",
+                ))
 
         if raw.fetch_calls:
             trace.append(AgentStep(
@@ -961,6 +1004,15 @@ class LLMReviewerAgent:
                 f"rounds={raw.rounds} fetches={len(raw.fetch_calls)}"
             ),
         ))
+        if raw.round2_empty:
+            # Round 2 ran (fetch happened) but produced no review even
+            # after one retry — the run keeps the deterministic verdict and
+            # says so, instead of silently presenting an empty review.
+            trace.append(AgentStep(
+                agent="llm_reviewer",
+                event="round2_empty",
+                detail="round 2 produced no review after 1 retry — deterministic verdict kept",
+            ))
 
         result = LLMReviewResult(
             ran=True,
@@ -978,6 +1030,7 @@ class LLMReviewerAgent:
             tokens_used=raw.tokens_used,
             fetch_calls=raw.fetch_calls,
             rounds=raw.rounds,
+            round2_empty=raw.round2_empty,
         )
         return result, new_signals, trace, gate_records
 

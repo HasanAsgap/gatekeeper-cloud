@@ -61,6 +61,10 @@ class LLMReviewResult(BaseModel):
     # {path, reason, outcome}; rounds is 1 (single-turn) or 2 (fetch round).
     fetch_calls: list[dict[str, Any]] = Field(default_factory=list)
     rounds: int = 1
+    # True when a fetch round happened but round 2 produced no review even
+    # after one retry — the run keeps the deterministic verdict and says so
+    # instead of silently presenting an empty review (fix ronde 2).
+    round2_empty: bool = False
     fallback_reason: str = ""
     # True when the reviewer did not run because the per-IP RPM budget was hit.
     # A rate-limit refusal keeps the deterministic verdict (with a badge) and
