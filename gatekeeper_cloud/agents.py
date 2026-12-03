@@ -43,7 +43,7 @@ from .tools import (
     scan_injection,
     scan_secrets,
 )
-from .tools.diff import DOCS_EXTENSIONS, _COMMENT_PREFIXES
+from .tools.diff import DOCS_EXTENSIONS, _COMMENT_PREFIXES, detect_guard_only_fix
 
 # Largest diff the assessor scans (bytes). Matches parse_diff's own cap.
 MAX_DIFF_BYTES = 1_000_000
@@ -606,6 +606,34 @@ class RiskAssessor:
                 event="classified_trivial",
                 detail=f"verified allowlisted kinds={classification.kinds}",
             ))
+
+        # 11. Guard-only fix (U1, 4 Dec 2026 — deliberate policy change): a
+        # diff that ONLY adds a security guard, or restructures an existing
+        # guard into a lock-first transaction preserving every check and
+        # mutation, is positively proven safe to auto-allow — but ONLY when
+        # it is the sole signal besides non_trivial_code_change. Any other
+        # deterministic signal vetoes it here; any LLM signal vetoes it in
+        # Policy.score(). The rejection reason is traced either way so the
+        # decision is auditable (fail-closed by default).
+        if (
+            not classification.trivial
+            and len(signals) == 1
+            and signals[0].name == "non_trivial_code_change"
+        ):
+            is_guard_only, why = detect_guard_only_fix(stats)
+            if is_guard_only:
+                signals.append(Signal("guard_only_fix", why))
+                trace.append(AgentStep(
+                    agent="risk_assessor",
+                    event="guard_only_fix",
+                    detail=why,
+                ))
+            else:
+                trace.append(AgentStep(
+                    agent="risk_assessor",
+                    event="guard_only_fix_rejected",
+                    detail=why,
+                ))
 
         if not signals:
             trace.append(AgentStep(

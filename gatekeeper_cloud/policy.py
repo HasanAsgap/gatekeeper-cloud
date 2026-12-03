@@ -101,6 +101,19 @@ ALWAYS_ESCALATE: frozenset[str] = frozenset({
 })
 
 
+# The ONLY exemption to the ALWAYS_ESCALATE floor (U1, 4 Dec 2026 —
+# deliberate policy change): a run whose signal set is EXACTLY
+# {non_trivial_code_change, guard_only_fix} — i.e. the deterministic
+# guard-only detector proved the diff only adds/preserves security guards
+# and NO other signal fired (no secret, no danger, no removed auth check,
+# no failing test, no LLM finding of any kind) — keeps ALLOW_FIX. Any
+# additional signal, deterministic or LLM, vetoes the exemption.
+_GUARD_ONLY_EXEMPT: frozenset[str] = frozenset({
+    "non_trivial_code_change",
+    "guard_only_fix",
+})
+
+
 def _normalize_repo_path(path: str) -> str:
     """Normalize a diff path to POSIX form with leading ./ and / stripped."""
     cleaned = path.replace("\\", "/").strip()
@@ -295,11 +308,24 @@ class Policy:
         if verdict is Verdict.ALLOW_FIX and any(
             s.name in ALWAYS_ESCALATE for s in signals
         ):
-            verdict = Verdict.ESCALATE
-            reasons.append(
-                "policy floor: protected path / destructive pattern / code danger / "
-                "non-trivial code change / failing check always escalates"
-            )
+            names = {s.name for s in signals}
+            if "guard_only_fix" in names and names <= _GUARD_ONLY_EXEMPT:
+                # Guard-only fix, proven by the deterministic pattern
+                # (RiskAssessor step 11): the change only adds a security
+                # guard, or restructures one into a lock-first transaction
+                # preserving every check and mutation — and no other signal
+                # fired. The floor is lifted deliberately (U1 policy change,
+                # 4 Dec 2026): a proven guard-only fix is safe to auto-allow.
+                reasons.append(
+                    "guard-only fix: deterministic pattern proves only guards "
+                    "were added/preserved — ALLOW_FIX stands"
+                )
+            else:
+                verdict = Verdict.ESCALATE
+                reasons.append(
+                    "policy floor: protected path / destructive pattern / code danger / "
+                    "non-trivial code change / failing check always escalates"
+                )
         return PolicyDecision(
             verdict=verdict,
             risk_score=total,

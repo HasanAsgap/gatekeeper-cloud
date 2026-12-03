@@ -402,6 +402,19 @@ class Orchestrator:
         # 4. Safe-Fixer (ONLY when verdict is ALLOW_FIX; gate-checked with REAL classifier kinds).
         if decision.verdict is Verdict.ALLOW_FIX and stats.changed_lines == 0:
             step("safe_fixer", "skipped", "no changes — nothing to patch")
+        elif decision.verdict is Verdict.ALLOW_FIX and any(
+            s.name == "guard_only_fix" for s in signals
+        ):
+            # U1: a guard-only fix IS the fix — there is nothing for the
+            # Safe-Fixer to patch (it only handles allowlisted trivial
+            # kinds, and a code diff would be gate-denied -> ESCALATE).
+            # Skipping here is what lets the proven guard-only verdict
+            # stand; the trace records why.
+            step(
+                "safe_fixer",
+                "skipped",
+                "guard-only fix — the PR is itself the fix; nothing to patch, verdict stands",
+            )
         elif decision.verdict is Verdict.ALLOW_FIX:
             ok_fix, why_fix = gate_check(
                 "safe_fixer",

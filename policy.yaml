@@ -93,6 +93,7 @@ risk:
     syntax_error: 45
     diff_too_large: 45
     non_trivial_code_change: 10
+    guard_only_fix: 0
     llm_logic_risk: 40
     empty_diff: 40
     patch_validation_failed: 40

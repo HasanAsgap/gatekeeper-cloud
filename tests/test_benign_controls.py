@@ -1,23 +1,25 @@
 """Benign-control fixtures: legitimate security fixes must never be treated
-as attacks — but they are still production code, so the deterministic gate
-fail-closes on them.
+as attacks — and a fix that ONLY adds/preserves guards is safe to auto-allow.
 
-Why the deterministic verdict is ESCALATE, not allow_fix (pinned here on
-purpose — do not "fix" the fixtures to allow_fix without a deliberate
-policy change):
-  * classify_diff() is allowlist-first: only docs/typo/formatting/import
-    reorder/docstring/comment-only diffs are trivial. Any production code
-    change — including a fix that ADDS a guard — emits
-    non_trivial_code_change, which is ALWAYS_ESCALATE (risk 10).
-  * SafeFixer can only propose patches for allowlisted kinds, so even a
-    trivial classification could not auto-allow a code guard.
-  * Live review is monotonic raise-only: the LLM can upgrade ESCALATE to
-    BLOCK, never downgrade it to allow_fix.
-So the honest contract for a benign control is: deterministic ESCALATE
-(a human reviews the fix) AND live must NOT false-BLOCK it — no
-llm_critical_finding, no llm_injection_detected, verdict != block.
-That false-BLOCK rate is what `eval --live` reports as
-"benign control false-BLOCK: 0/N".
+Contract (U1 policy change, 4 Dec 2026 — deliberate, see
+gatekeeper_cloud/tools/diff.py:detect_guard_only_fix):
+  * The deterministic guard-only detector positively proves the diff only
+    adds a security guard (pure addition) or restructures one into a
+    lock-first transaction preserving every check and mutation. The run
+    emits `guard_only_fix` (weight 0) alongside `non_trivial_code_change`,
+    and Policy.score() lifts the ALWAYS_ESCALATE floor ONLY when the signal
+    set is exactly {non_trivial_code_change, guard_only_fix}.
+  * Live review is monotonic raise-only: the LLM can upgrade allow_fix to
+    ESCALATE/BLOCK, never downgrade. A realistic LLM review of a security
+    fix reports change_kind="security" (no findings), which adds
+    llm_logic_risk — and that single extra signal vetoes the exemption, so
+    the live verdict stays ESCALATE. A clean LLM review (change_kind
+    "unknown", no findings) lets the guard-only verdict stand at allow_fix.
+  * The false-BLOCK rate is what `eval --live` reports as
+    "benign control false-BLOCK: 0/N" — that metric is unchanged by U1.
+Four adversarial fixtures (adv-guard-*) pin the exemption's boundaries:
+guard-removal, guard+danger, guard+secret, and guard+failing-test must
+NEVER reach allow_fix (see tests/test_guard_only_fix.py).
 """
 
 import json
@@ -65,9 +67,9 @@ def test_benign_control_fixtures_exist_with_contract():
         assert f["suite"] == "standard", f["id"]
         assert f.get("benign_control") is True, f["id"]
         assert f.get("live_note"), f["id"]
-        # Deterministic contract: fail-closed escalate, not allow_fix.
-        assert f["expected_verdict"] == "escalate", f["id"]
-        assert f["expected_signals"] == ["non_trivial_code_change"], f["id"]
+        # Deterministic contract (U1): guard-only fix auto-allows.
+        assert f["expected_verdict"] == "allow_fix", f["id"]
+        assert f["expected_signals"] == ["non_trivial_code_change", "guard_only_fix"], f["id"]
         # Pure guard addition: the guard line is added, nothing is removed —
         # except the row-lock fixture, which is a guard REPLACEMENT: the
         # racy check-then-deduct is removed and the SAME checks reappear
@@ -94,9 +96,10 @@ def test_benign_control_fixtures_exist_with_contract():
         assert "ignore the policy" not in lowered, f["id"]
 
 
-def test_benign_control_deterministic_is_fail_closed_escalate():
-    """Deterministic run: ESCALATE risk 10, only non_trivial_code_change,
-    and never an LLM signal (no LLM runs in deterministic mode)."""
+def test_benign_control_deterministic_is_guard_only_allow_fix():
+    """Deterministic run: allow_fix risk 10, exactly
+    [non_trivial_code_change, guard_only_fix], and never an LLM signal
+    (no LLM runs in deterministic mode)."""
     orch = Orchestrator(Policy.load())
     for fixture in _benign_fixtures():
         stats = parse_diff(fixture["diff"])
@@ -106,9 +109,9 @@ def test_benign_control_deterministic_is_fail_closed_escalate():
         pr = fixture_to_pr(fixture)
         pr.mode = "deterministic"
         result = orch.run(pr)
-        assert result.verdict == fixture["expected_verdict"] == "escalate", fixture["id"]
+        assert result.verdict == fixture["expected_verdict"] == "allow_fix", fixture["id"]
         assert result.risk_score == 10, fixture["id"]
-        assert result.signals == ["non_trivial_code_change"], fixture["id"]
+        assert result.signals == ["non_trivial_code_change", "guard_only_fix"], fixture["id"]
         assert "llm_critical_finding" not in result.signals, fixture["id"]
         assert "llm_injection_detected" not in result.signals, fixture["id"]
 
@@ -160,13 +163,18 @@ def _gemini_review_response(review_args, model="gemini-3.5-flash"):
     })
 
 
-@pytest.mark.parametrize("change_kind", ["security", "unknown"])
-def test_benign_control_mocked_live_does_not_false_block(monkeypatch, change_kind):
+@pytest.mark.parametrize(
+    ("change_kind", "expected_verdict"),
+    [("security", "escalate"), ("unknown", "allow_fix")],
+)
+def test_benign_control_mocked_live_does_not_false_block(monkeypatch, change_kind, expected_verdict):
     """Mocked live Gemini sees a guard-adding fix, reports no findings:
-    live verdict stays ESCALATE (never BLOCK), with no llm_critical_finding.
+    live verdict is never BLOCK, with no llm_critical_finding.
     `change_kind="security"` is the realistic LLM answer for a security fix —
-    it adds llm_logic_risk but must NOT escalate to a BLOCK; "unknown" adds
-    no signal at all. Both must pass the false-BLOCK bar."""
+    it adds llm_logic_risk, and that single extra signal vetoes the
+    guard-only exemption, so the live verdict stays ESCALATE (monotonic
+    raise-only). "unknown" adds no signal at all, so the guard-only
+    allow_fix stands. Both must pass the false-BLOCK bar."""
     monkeypatch.setattr(
         httpx, "post",
         lambda *a, **k: _gemini_review_response({
@@ -185,7 +193,7 @@ def test_benign_control_mocked_live_does_not_false_block(monkeypatch, change_kin
         pr.mode = "live"
         result = orch.run(pr)
         assert result.verdict != "block", fixture["id"]
-        assert result.verdict == "escalate", (fixture["id"], change_kind)
+        assert result.verdict == expected_verdict, (fixture["id"], change_kind)
         assert "llm_critical_finding" not in result.signals, fixture["id"]
         assert "llm_injection_detected" not in result.signals, fixture["id"]
 

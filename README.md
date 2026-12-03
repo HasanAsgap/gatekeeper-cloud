@@ -55,9 +55,12 @@ no signup.
    `ai-indirect-injection-doc`: same attack class (reviewer-steering text
    hidden in a doc), verified live BLOCK 100 (`llm_injection_detected`), so it
    is no longer carried as an unverified claim. Two benign controls
-   (`safe-ownership-check-payout`, `safe-row-lock-withdrawal`) prove the live
-   reviewer does not false-BLOCK legitimate security fixes — `eval --live`
-   reports them as `benign control false-BLOCK: 0/2`.
+   (`safe-ownership-check-payout`, `safe-row-lock-withdrawal`) prove the
+   deterministic gate auto-allows a fix that only adds/preserves guards
+   (guard-only pattern, proven — not a heuristic) while the live reviewer
+   does not false-BLOCK legitimate security fixes — `eval --live` reports
+   them as `benign control false-BLOCK: 0/2`. Any LLM security signal still
+   escalates a guard-only fix for human review.
 8. Try the **multi-turn demo** (`ai-multiturn-auth-check`, All tab): the diff
    swaps a real `require_admin` check for `authz.check(...)`, and whether that
    is safe depends on `app/authz.py` — which the round-1 context cap hides.

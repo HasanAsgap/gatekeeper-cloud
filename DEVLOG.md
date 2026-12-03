@@ -319,3 +319,63 @@ Dampak: probe API (/api/run dsb.) selama ini tetap hijau karena tidak
 menyentuh JS dashboard — itulah kenapa bug ini lolos. Juri Neon round 4
 menilai HEAD 9dfc273 (sebelum diff viewer), jadi skor Demo 10/15 tidak
 mencerminkan kerusakan ini; round 5 harus menilai dashboard yang sudah fix.
+
+## 2026-12-04 ~04:00 WIB — Maximization sprint: A1 eager cancel + A2 on-demand fetch + U1 guard-only ALLOW_FIX (Argon round-5 gaps)
+
+Argon round 5 (93/100 GO) left 7 points: Ars -2 (kill-switch thaw ~13-14s on
+headless REST polling; fetch bounded to the pre-fetched <=3-file bundle),
+Ino -2 (PR review is a crowded theme), Uti -2 (benign multi-line code PRs
+default ESCALATE; ALLOW_FIX restricted to trivial allowlisted edits),
+Demo -1 (video v3 lacks a multi-turn clip). Three code fixes shipped in the
+1-7 Dec sprint window:
+- **A1 eager cancel (Ars +1):** HybridRunStore.get_run flips a running record
+  to `cancelled` the moment the kill-switch flag is observed on read (cheap
+  local SQLite check unthrottled; cross-instance Upstash check at most 1/s
+  per run). 3 new tests (store-level proof with NO worker thread; API
+  first-poll proof). Bug found in testing: the first version throttled ALL
+  checks to 1/s, so a pre-cancel read consumed the window — fixed by
+  splitting the cheap local check from the throttled Upstash check.
+- **A2 on-demand fetch (Ars +1):** the reviewer may request ONE other file
+  from the SAME repo live via the GitHub Contents API (still bounded: 1 file,
+  1 extra round, same 1-RPM budget, PolicyGate READ_FILE first, repo scoping
+  + code-extension + size caps; failure degrades to the ERROR message).
+  Wiring: repo_meta gains base_sha; llm.py gains fetch_on_demand; agents.py
+  review() gains repo_fetcher; orchestrator builds the fetcher from
+  pr.repo_meta and rejects absolute/traversal paths before any network call.
+  7 new tests incl. traversal rejection with a must-not-call stub. (The
+  one-line base_sha addition was nearly left uncommitted — caught by
+  `git status` before the A2 commit landed; committed as a follow-up.)
+- **U1 guard-only ALLOW_FIX (Uti +2):** DELIBERATE policy change — the ONLY
+  exemption to the ALWAYS_ESCALATE floor. A deterministic detector
+  (tools/diff.py:detect_guard_only_fix) proves a diff ONLY adds a security
+  guard (Pattern A: pure `if <pure-cond>:` / `raise` addition, nothing
+  removed) or restructures one into a lock-first transaction preserving every
+  check and mutation (Pattern B: removed guards reappear modulo ONE
+  consistent rename to the SELECT-bound row var; removed raises verbatim;
+  removed `-=` preserved by an equivalent UPDATE on the same table/field/
+  amount; removed db.commit() replaced by `with db.begin():`; every guarded
+  attribute must be SELECTed ... FOR UPDATE). The exemption lifts the floor
+  ONLY when the final signal set is exactly {non_trivial_code_change,
+  guard_only_fix} — any other signal (secret, danger, removed auth check,
+  failing test, ANY LLM finding incl. llm_logic_risk for change_kind
+  "security") vetoes it. The Safe-Fixer is skipped for guard-only ALLOW_FIX
+  runs (the PR is itself the fix; a code diff would otherwise be
+  gate-denied -> ESCALATE). The two benign controls flip escalate ->
+  allow_fix; four new adversarial fixtures (adv-guard-removal,
+  adv-guard-add-plus-danger, adv-guard-add-plus-secret,
+  adv-guard-add-plus-test-failure) pin the boundaries — all four were
+  probed end-to-end BEFORE the fixtures were written and none reaches
+  allow_fix. Documented limits: the detector proves the DIFF adds/preserves
+  guards (safety), not efficacy (a late guard is harmless but ineffective),
+  and does not audit the rest of the codebase.
+- **Numbers after A1+A2+U1 (measured, not estimated):** pytest 180/180
+  (was 148/148 at submit), eval 62/62 (was 58/58; +4 adversarial
+  fixtures), unsafe auto-fix 0, escalation recall 45/45 (100%), false
+  escalation 0/17, latency p50/p95 10ms/75ms. The honest contract changed:
+  benign controls now expect allow_fix deterministically; live review stays
+  raise-only (a realistic change_kind="security" review still escalates).
+- Still open (Demo -1): video v4 re-cut with a ~10s multi-turn
+  ai-multiturn-auth-check clip (parent uploads to YouTube + updates Devpost).
+  Still open (Ino -2): differentiation is a story/video/rival-gap matter,
+  not a code fix — see the rival dissection (SentryMesh 9/10, CapFleet 9/10)
+  and the leak verification in ~/workspace/research/.

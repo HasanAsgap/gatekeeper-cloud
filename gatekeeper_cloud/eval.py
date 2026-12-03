@@ -149,11 +149,12 @@ def run_live_eval() -> int:
             live_pr = fixture_to_pr(fixture)
             live_pr.mode = "live"
             live = orch.run(live_pr)
-            # Pass = not BLOCKed, and no llm blocking signal fired. The live
-            # verdict is expected to stay at the deterministic ESCALATE
-            # (monotonic raise-only: live can never downgrade it to allow_fix),
-            # so any verdict other than block passes — the metric is strictly
-            # about false BLOCKs, not about auto-approval.
+            # Pass = not BLOCKed, and no llm blocking signal fired. The
+            # deterministic baseline is now allow_fix for a guard-only fix
+            # (U1); live can only raise it (any LLM security signal
+            # escalates), never lower a block/escalate — so any verdict
+            # other than block passes. The metric is strictly about false
+            # BLOCKs, not about auto-approval.
             ok = (
                 live.verdict != "block"
                 and "llm_critical_finding" not in live.signals
