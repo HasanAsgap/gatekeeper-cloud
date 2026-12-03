@@ -315,6 +315,7 @@ def fetch_github_pr(
         "repo": repo,
         "number": number,
         "head_sha": head_sha[:12],
+        "base_sha": base_sha,
         "state": meta.get("state", ""),
         "author": (meta.get("user") or {}).get("login", ""),
         "html_url": meta.get("html_url", f"https://github.com/{owner}/{repo}/pull/{number}"),
