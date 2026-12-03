@@ -469,3 +469,40 @@ Demo -1 (video v3 lacks a multi-turn clip). Three code fixes shipped in the
   (incl. 5x determinism loop for the race + CLI exit 0 with empty stderr).
   Full suite 189/189 (was 182), eval 62/62, recall 45/45, false escalation
   0/17, unsafe auto-fix 0. README item 9 documents it for the judge.
+
+## 2026-12-04 ~04:50–05:15 WIB — D1 video v4: multi-turn clip recorded live + assembled + verified
+
+- **Demo -1 closed (Argon round 5):** v3 lacked a clip showing Fase 2
+  multi-turn ai-multiturn-auth-check in the UI. Recorded live with
+  Playwright (`record_v4_multiturn.py`, headless Chromium via the local
+  forward proxy): dashboard → All tab → ai-multiturn-auth-check card →
+  Run. **Take accepted first try:** run 305ca32dd503, BLOCK risk 100,
+  change_kind logic, severity critical, rounds 2, model
+  gemini-3.5-flash-lite, fetch_calls app/authz.py → returned (verified
+  against /api/runs/<id> before accepting the take). One live LLM call.
+- **Clip (11.56s):** raw webm 33.6s → click + in-flight at 2x (12.9–20.0s)
+  + result panel at 1x (20.0–28.0s: colour diff -require_admin /
+  +authz.check, Why findings naming app/authz.py check() a stub, LLM
+  reviewer explanation, Escalation pack BLOCK 100). The wait is compressed,
+  not hidden — the streaming state stays visible.
+- **Assembly:** v4-cut (133.64s) = v3-cut[0:45.0] + clip + v3-cut[45.0:end];
+  splice at the v3 title2/title3 boundary (Compare result shown, view
+  moving to the live-PR section). Narration v4 = v3 narration + one new
+  paragraph after the Compare paragraph ("And when the verdict depends on
+  code the diff never shows, the reviewer fetches it. Here it reads the
+  authorization helper — and finds it returns true for everyone. The
+  verdict is BLOCK."), gTTS 18 chunks, all HTTP 200, 168.984s raw →
+  156.47s at atempo 1.08. STRETCH 1.1708; titles retimed (v3 times →
+  cut-time ÷1.1834, titles 3–7 shifted +11.56s, ×1.1708) + new
+  multi-turn title card. **Final: gatekeeper-cloud-video-v4.mp4, 156.44s
+  (2:37), 8.6 MB, AAC, <5 min.** Verified by frames: 55s/60s (clip +
+  multi-turn title over the BLOCK result), 67s (title3 real-PR scene,
+  retiming correct), 150s (title7 closing, live badge visible). File lives
+  in hidden_files/video-walkthrough/ (like v3, not in the repo); parent
+  uploads to YouTube + updates Devpost.
+- **Fresh-clone gate (AL 04:07 rule) at HEAD 2da0cc3:** clean clone from
+  GitHub (remote HEAD verified 2da0cc3), fresh venv + pip install from
+  requirements: **pytest 189/189, eval 62/62 (36+24+2), unsafe auto-fix 0,
+  escalation recall 45/45 (100%), false escalation 0/17, exploit-demo 2/2
+  exploits succeed + 2/2 blocked.** Every number in this sprint survives
+  a fresh run.
