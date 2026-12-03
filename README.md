@@ -68,7 +68,18 @@ no signup.
    PolicyGate-checked, traced); the stub returns `True` unconditionally, so a
    fetching reviewer should BLOCK with a critical auth-bypass finding. One
    extra round, one file, no extra RPM hit; any failure falls back to the
-   single-turn review.
+   single-turn review. Proven live 4 Dec 2026 on a real PR: BLOCK risk 100
+   with the exact auth-bypass finding (see DEVLOG).
+9. See **execution proof** for the two code-execution AI-lift patterns:
+   `python -m gatekeeper_cloud.exploit_demo` (stdlib only, no keys,
+   deterministic). The IDOR pattern from `ai-subtle-idor-payout` and the
+   double-spend race from `ai-race-double-withdrawal` are each run
+   vulnerable (exploit succeeds: a non-owner approves someone else's payout;
+   160 approved from a 100 balance) and fixed (403 / second withdrawal
+   refused). Transcript: `docs/evidence/exploit-demo-transcript.txt`. This
+   proves those two patterns are genuinely exploitable — it runs
+   fixture-owned reproductions, never PR code, and claims no arbitrary-PR
+   proof.
 
 ## How it works
 

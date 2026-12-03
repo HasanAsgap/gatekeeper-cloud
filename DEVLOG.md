@@ -379,3 +379,93 @@ Demo -1 (video v3 lacks a multi-turn clip). Three code fixes shipped in the
   Still open (Ino -2): differentiation is a story/video/rival-gap matter,
   not a code fix — see the rival dissection (SentryMesh 9/10, CapFleet 9/10)
   and the leak verification in ~/workspace/research/.
+
+## 2026-12-04 ~04:20–04:30 WIB — A2 live proof: mechanism proven, review empty, then D-R2a fix → BLOCK risk 100
+
+- **A2 live proof, run 1 (HEAD 6cd91d1, 04:19 WIB):** `POST /api/run`
+  `{"pr_url": "https://github.com/HasanAsgap/gatekeeper-cloud/pull/2", "mode": "live"}`
+  → HTTP 200, 65.17s. The PR touched 3 files; `app/authz.py` (the stub:
+  `check()` returns True unconditionally) was NOT in the pre-fetched bundle,
+  so the model had to fetch it on demand. It did: `fetch_calls:
+  [app/authz.py → returned]` (280 chars), rounds=2, tokens 6217, model
+  gemini-3.5-flash-lite. **But the round-2 review came back EMPTY**
+  (change_kind unknown, 0 findings, no auth_issues) and the verdict stayed
+  at the deterministic ESCALATE risk 10. The model spent round 2 re-calling
+  fetch_repo_file (second call: outcome "ignored-second-round") instead of
+  submitting its review. Mechanism proven; verdict NOT proven.
+- **Root cause (D-R2a):** the round-2 prompt already said "do not fetch
+  again", but round 2 still DECLARED fetch_repo_file in its tools — the
+  weaker fallback model used it. **Fix (commit 802b5a3):** `_do_post` takes
+  a tools override; round 2 posts with REVIEW_TOOL_DECLARATIONS only, so it
+  can only submit the review (or return JSON text, which the existing
+  fallback parses). Prompt tightened: "fetch_repo_file is not available in
+  this round." Two new tests in tests/test_multiturn.py (round-2 tools
+  exclude fetch; round-2 plain-text JSON review lands). Suite 182/182,
+  eval 62/62, recall 45/45, false escalation 0/17, unsafe auto-fix 0.
+  (One near-miss during the fix: the commit first landed on the
+  proof-a2-head branch; cherry-picked to master as 802b5a3 and pushed.)
+- **A2 live proof, run 2 (HEAD 802b5a3):** same PR #2 → HTTP 200, 40.2s.
+  **Verdict BLOCK risk 100**, signals [non_trivial_code_change,
+  llm_security_finding, llm_logic_risk, llm_critical_finding], change_kind
+  logic, severity critical, auth_issues: "app/payouts.py replaces
+  require_admin(user) with authz.check(user, 'payout:approve'), but
+  app/authz.py unconditionally returns True for all users. This completely
+  removes the admin authorization check for payout approvals, allowing any
+  unprivileged user to approve payouts." Fetch: app/authz.py → returned (1
+  fetch, no re-fetch). Rounds 2, tokens 6184, CI 6/6, escalation pack 2226
+  chars. **A2 FULLY proven live: on-demand fetch → round-2 review →
+  critical auth finding → BLOCK.** PR #2 closed with an explanation;
+  proof-a2-base / proof-a2-head branches deleted (remote + local). Remote
+  HEAD verified via `git ls-remote`: 802b5a3.
+- **Model note (honest):** live runs serve gemini-3.5-flash-lite, not the
+  configured gemini-3.5-flash — the primary falls back on 404/429/5xx/
+  timeout (`_gemini_post_resilient`). The D-R2a fix is what makes the lite
+  model complete the review. The run result reports the model actually
+  used; the healthz label shows the configured model. Not hidden, not
+  claimed otherwise.
+- **Leak verification (~/workspace/research/LEAK-VERIFIKASI-20261204.md):**
+  the rival leak's author is SentryMesh (~95% confidence — Red-vs-Blue
+  tournament + execution proof + 12-case corpus, all verified in public
+  Devpost/repo). The "hold-only" gap is REAL architecturally: our verdicts
+  are only allow/escalate/block, Safe-Fixer is hygiene-only, and the test
+  runner never executes PR code. PatchPilot's "unreproducible" charge was
+  REFUTED (offline deterministic via pre-written repairs — the honest cut
+  is that their headline numbers don't prove LLM reasoning). SentinelFlow's
+  three claims all VERIFIED; its Devpost entry still NOT found as of
+  ~04:20 WIB. Decision: close the gap NARROWLY (see next entry) — no
+  generic prover, no auto-patcher, no executing arbitrary PR code.
+
+## 2026-12-04 ~04:30–04:45 WIB — P1 Exploit-Demo: narrow execution proof for the "hold-only" gap
+
+- **Why:** the leak verification (SentryMesh, ~95%) proved the "hold-only"
+  gap is real: our verdicts are only allow/escalate/block, Safe-Fixer is
+  hygiene-only, and the test runner never executes PR code — while
+  SentryMesh proves each serious claim by executing a PoC in a sandbox
+  (canary token). The proportional answer is NOT a generic prover (3 days
+  left, and executing untrusted PR code would break our own security
+  shield) but a narrow, honest execution proof for OUR OWN two
+  code-execution AI-lift patterns.
+- **What:** `gatekeeper_cloud/exploit_demo.py` (stdlib only — no network,
+  no LLM, no keys, deterministic). Two cases, each a standalone
+  reproduction of the fixture's vulnerable PATTERN (not the fixture diff,
+  not PR code): (1) IDOR — mirrors `ai-subtle-idor-payout`: mallory (id=2)
+  approves alice's payout #7 → approved=True (EXPLOIT SUCCEEDED); fixed
+  version raises 403, owner still approves. (2) Double-spend race —
+  mirrors `ai-race-double-withdrawal`: two concurrent withdrawals of 80
+  against balance 100 → both approved, total paid 160, stored balance
+  corrupt (20, lost update — both deduct from the same stale read);
+  lock-fixed version approves exactly one (80 paid, balance 20
+  consistent). Transcript generated by running the CLI (not hand-written):
+  `docs/evidence/exploit-demo-transcript.txt`.
+- **What it does NOT claim:** no proof for arbitrary PRs; no
+  SentryMesh-scale coverage (they prove 3 classes with templates + a
+  sandbox; we prove these 2 patterns deterministically). The injection
+  pattern (`ai-indirect-injection-doc`) is an LLM-steering case, proven by
+  the live PolicyGate veto, not by code execution. The multi-turn case is
+  proven live end-to-end (BLOCK risk 100, PR #2). The live reviewer's "PR
+  code is never executed" shield is untouched — this module runs
+  fixture-owned code only.
+- **Numbers (measured):** 7 new tests in tests/test_exploit_demo.py
+  (incl. 5x determinism loop for the race + CLI exit 0 with empty stderr).
+  Full suite 189/189 (was 182), eval 62/62, recall 45/45, false escalation
+  0/17, unsafe auto-fix 0. README item 9 documents it for the judge.
