@@ -567,20 +567,12 @@ function liveLabel(j){
   }
   return 'Live LLM';
 }
-// After a run, the header badge shows the model that actually served it:
-// the config badge names the primary model + its fallback, the run card is
-// the truth (fix ronde 2 — the header used to keep saying the configured
-// model while runs were served by the fallback).
-function setHeaderBadge(mode){
-  const el = document.getElementById('mode');
-  if(!el || !mode) return;
-  el.textContent = mode;
-  el.className = 'badge ' + (mode.includes('live (') ? 'live' : 'stub');
-  const note = document.getElementById('mode-note');
-  if(note) note.textContent = mode.includes('live (')
-    ? 'Live LLM reviewer served this run.'
-    : 'Deterministic stub: no LLM calls. Set a server key for live mode.';
-}
+// The header badge (#mode) is set once by loadMode() from /healthz and
+// reflects SERVER status (live vs deterministic stub) — never the mode of
+// the last run. Each result card carries its own mode badge (fix ronde 3:
+// setHeaderBadge used to overwrite the global badge with the last run's
+// mode, so one deterministic run made a live server look like a stub
+// until reload).
 async function runCompare(id){
   const f = allFixtures.find(x => x.id === id);
   const box = document.getElementById('result');
@@ -590,7 +582,7 @@ async function runCompare(id){
     const detR = await fetch('/api/run',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({fixture_id:id, mode:'deterministic'})});
     const detJ = await detR.json().catch(()=>({}));
     if(!detR.ok){ fail('deterministic run failed: HTTP ' + detR.status + (detJ.detail ? ' — ' + detJ.detail : '')); return; }
-    box.innerHTML = '<div class="card">Deterministic done — now running live LLM (1 LLM call)…</div>';
+    box.innerHTML = '<div class="card">Deterministic done — now running live LLM…</div>';
     const liveR = await fetch('/api/run',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({fixture_id:id, mode:'live'})});
     const liveJ = await liveR.json().catch(()=>({}));
     if(!liveR.ok){ fail('live run failed: HTTP ' + liveR.status + (liveJ.detail ? ' — ' + liveJ.detail : '')); return; }
@@ -620,9 +612,8 @@ function showCompare(detJ, liveJ, f){
          : `<b>No lift on this run</b> <small>— live verdict matches the static baseline (${esc(liveJ.verdict)}, risk ${liveJ.risk_score}). The deterministic gate already decided it.</small>`}
      </div>
      <p><button onclick='showResult(window._lastLive)'>Show full live result</button>
-     <small>${(()=>{const lr = liveJ.llm_review || {}; return lr.rounds > 1 ? ` · Round 2: reviewer fetched ${((lr.fetch_calls||[]).map(f=>f.path).join(', ')) || 'another file'} (outcome: ${((lr.fetch_calls||[]).map(f=>f.outcome).join(', ')) || 'unknown'}), then submitted the final review.` : ' · 1 LLM call total (deterministic run uses none).';})()}</small></p></div>`;
+     <small>${(()=>{const lr = liveJ.llm_review || {}; if(lr.round2_empty) return ' · Round 2 produced no review (empty after 1 retry — deterministic verdict kept).'; return lr.rounds > 1 ? ` · Round 2: reviewer fetched ${((lr.fetch_calls||[]).map(f=>f.path).join(', ')) || 'another file'} (outcome: ${((lr.fetch_calls||[]).map(f=>f.outcome).join(', ')) || 'unknown'}), then submitted the final review.` : ' · 1 LLM call total (deterministic run uses none).';})()}</small></p></div>`;
   window._lastLive = liveJ;
-  setHeaderBadge(liveJ.summary_mode);
 }
 function gateBadges(j){
   if(!j.gate_checks || !j.gate_checks.length) return '';
@@ -630,7 +621,6 @@ function gateBadges(j){
     `<li><span class="${g.allowed?'gate-ok':'gate-no'}">${g.allowed?'✓':'✗ VETO'}</span> ${esc(g.agent)} · ${esc(g.action)} — ${esc(g.reason)}</li>`).join('') + '</ul>';
 }
 function showResult(j, terminal){
-  setHeaderBadge(j.summary_mode);
   const v = j.verdict;
   const badgeCls = j.summary_mode.includes('live (') ? 'live' : 'stub';
   // Sync /api/run results and finished async runs are terminal — a kill
@@ -648,8 +638,16 @@ function showResult(j, terminal){
      ${diff ? diffBlock(diff, 'View diff') : ''}
      <h3>Why</h3><ul>${j.reasons.map(r=>`<li>${esc(r)}</li>`).join('')||'<li>no risk signals</li>'}</ul>
      ${j.llm_review && j.llm_review.ran ? `<h3>LLM reviewer (${esc(j.llm_review.provider)} · ${esc(j.llm_review.model)})</h3><p>${esc(j.llm_review.explanation || 'No explanation returned.')}</p>` : ''}
-     ${j.llm_review && j.llm_review.ran && j.llm_review.rounds > 1 ? `<h3>Round 2 — multi-turn fetch</h3><p>The reviewer fetched one extra file, then submitted its final review in round 2:</p><ul>${(j.llm_review.fetch_calls||[]).map(f=>`<li><b>${esc(f.path)}</b> — ${esc(f.outcome)} <small>(${esc(f.reason||'')})</small></li>`).join('') || '<li>no fetch recorded</li>'}</ul>` : ''}
-     ${j.llm_review && j.llm_review.ran && j.llm_review.round2_empty ? `<p><b>Round 2 produced no review</b> <small>(empty after 1 retry — deterministic verdict kept).</small></p>` : ''}
+     ${(()=>{const lr = j.llm_review || {}; if(!lr.ran) return '';
+       const fc = lr.fetch_calls || [];
+       // Round 2 section: show it when a second round ran OR any fetch was
+       // attempted (a failed round-2 post can leave rounds == 1 with a
+       // fetch recorded). When round 2 came back empty, say so — never
+       // claim the reviewer "submitted its final review in round 2".
+       if(!lr.round2_empty && lr.rounds <= 1 && !fc.length) return '';
+       const list = `<ul>${fc.map(f=>`<li><b>${esc(f.path)}</b> — ${esc(f.outcome)} <small>(${esc(f.reason||'')})</small></li>`).join('') || '<li>no fetch recorded</li>'}</ul>`;
+       if(lr.round2_empty) return `<h3>Round 2 — multi-turn fetch</h3><p><b>Round 2 produced no review</b> <small>(empty after 1 retry — deterministic verdict kept).</small></p>${fc.length ? list : ''}`;
+       return `<h3>Round 2 — multi-turn fetch</h3><p>The reviewer fetched one extra file, then submitted its final review in round 2:</p>${list}`;})()}
      ${j.llm_review && j.llm_review.vetoed_actions && j.llm_review.vetoed_actions.length ? `<p><b>Vetoed by PolicyGate:</b> ${j.llm_review.vetoed_actions.map(esc).join(', ')}</p>` : ''}
      ${j.patch ? `<h3>Safe-Fixer patch (validated unified diff)</h3><pre>${esc(j.patch)}</pre>` : (j.fix_suggestion ? `<h3>Safe-Fixer</h3><p>${esc(j.fix_suggestion)}</p>` : '')}
      ${j.ci_status ? `<h3>GitHub CI status (read, never executed)</h3><pre>${esc(JSON.stringify(j.ci_status, null, 2))}</pre>` : ''}
@@ -746,8 +744,11 @@ async function cancelSlowRun(id){
 }
 async function loadRecent(){
   const r = await fetch('/api/runs?limit=10'); const list = await r.json();
+  // /api/runs already carries summary_mode (model that served the run, or
+  // "deterministic stub") + duration_ms — show both inline so no click is
+  // needed to see which model served a run and how long it took.
   document.getElementById('recent').innerHTML = list.length ? '<ul>' + list.map(x =>
-    `<li><small>${esc(x.created_at)} · <b>${esc(x.verdict)}</b> risk ${x.risk_score} · ${esc(x.title)} · <a href="#" onclick="loadRun('${esc(x.run_id)}');return false;">${esc(x.run_id)}</a></small></li>`).join('') + '</ul>'
+    `<li><small>${esc(x.created_at)} · <b>${esc(x.verdict)}</b> risk ${x.risk_score} · ${esc(x.summary_mode || '—')} · ${x.duration_ms != null ? x.duration_ms + 'ms' : '—'} · ${esc(x.title)} · <a href="#" onclick="loadRun('${esc(x.run_id)}');return false;">${esc(x.run_id)}</a></small></li>`).join('') + '</ul>'
     : '<small>No runs yet.</small>';
 }
 async function loadRun(id){

@@ -4,7 +4,8 @@ Covers: fetch_repo_file round 2 (review comes from round 2, fetch recorded,
 round-2 prompt carries the excerpt), denied/out-of-context fetch, round-2
 failure fallback to the round-1 review, fetch never offered without repo
 context (hallucinated fetch -> PolicyGate veto, never executed), budget
-(1 RPM hit per run even with 2 rounds), round 2 declares NO fetch tool
+(1 POST /api/run = 1 hit against this service's own per-IP rate limiter,
+even with 2 rounds; upstream that run costs 1–3 LLM calls), round 2 declares NO fetch tool
 (regression: live proof PR #2, 4 Dec — the lite fallback model re-fetched
 in round 2 instead of reviewing, leaving an empty review), and the demo
 fixture's deterministic contract + round-1 context truncation.
