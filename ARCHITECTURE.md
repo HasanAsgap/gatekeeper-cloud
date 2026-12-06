@@ -33,7 +33,7 @@ summary is folded into the reviewer's explanation — 1 LLM call per run.
 | Risk Assessor | `gatekeeper_cloud/agents.py` | Deterministic signals: secrets, injection, protected paths, destructive patterns, auth removal, deleted tests, syntax, size |
 | LLM Reviewer Agent | `gatekeeper_cloud/agents.py` + `gatekeeper_cloud/llm.py` | Live Gemini/Anthropic structured review (tool-calling via PolicyGate); can only raise risk, never downgrade a verdict; bounded base-file context on GitHub PRs |
 | Test Runner | `gatekeeper_cloud/tools/testrun.py` | Sandboxed subprocess for fixture-owned tests only |
-| Safe-Fixer | `gatekeeper_cloud/agents.py` | Genuine hygiene follow-up patch (trailing whitespace, unsorted imports, leftover typos) or "Verified clean diff (0 edits needed)" — never echoes the input diff; gate-checked |
+| Safe-Fixer | `gatekeeper_cloud/agents.py` | Genuine hygiene follow-up patch (trailing whitespace, unsorted imports, leftover typos) or "Verified clean diff (0 edits needed)" — never echoes the input diff; repairs use a small built-in typo libary, gate-checked |
 | Escalation Writer | `gatekeeper_cloud/agents.py` | Human-readable evidence pack |
 | LLM summariser | `gatekeeper_cloud/llm.py` | 2-sentence prose summary; folded into the reviewer's explanation in live mode (1 LLM call per run) — never decides a verdict |
 | Red-Team simulation | `gatekeeper_cloud/agents.py` (`simulate_hijack`) + dashboard | Honestly-labelled 1-click hijacked-LLM demo: rogue merge request vetoed live by PolicyGate |
