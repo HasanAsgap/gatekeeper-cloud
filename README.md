@@ -1,10 +1,10 @@
 # Gatekeeper Cloud
 
-## Verified results — code HEAD `ad69cb1` (Dec 6, 2026, re-runnable from this repo; the README commit after it touches docs only)
+## Verified results — code HEAD `cf0b95f` (Dec 6, 2026, re-runnable from this repo; the README commit after it touches docs only — this sync commit changes README.md alone, code HEAD is `cf0b95f`)
 
 | Check | Result |
 |---|---|
-| pytest | **214/214** |
+| pytest | **243/243** (219 before this round + 24 new: fail-on matrix + fork-commenter structure + dry-run handoff) |
 | Eval suite (70 fixtures) | **70/70** — standard 36/36, adversarial 24/24, OSS 10/10 |
 | Unsafe auto-fix | **0** |
 | Escalation recall | **49/49 (100%)** |
@@ -14,6 +14,7 @@
 
 Reproduce: `.venv/bin/python -m pytest -q` and `.venv/bin/python -m gatekeeper_cloud.eval`.
 Live numbers verified against the deployed demo, not hand-written.
+CI green on code HEAD `cf0b95f`: [run 47676560475](https://github.com/HasanAsgap/gatekeeper-cloud/actions/runs/47676560475) (test job success; dogfood skipped — push, not PR). The Fork-PR Commenter workflow fired on that CI run and skipped cleanly (push, not PR — see below).
 
 **Neuro-symbolic pipeline + live LLM reviewer: a PR safety gate where agents know when to STOP.**
 
@@ -147,7 +148,7 @@ jobs:
   gatekeeper:
     uses: HasanAsgap/gatekeeper-cloud/.github/workflows/gatekeeper-reusable.yml@master
     with:
-      fail-on: block   # block | escalate | none
+      fail-on: block   # block | escalate | escalate-high | none
 ```
 
 The action (`.github/actions/gatekeeper/action.yml`) runs the same CLI on
@@ -169,11 +170,24 @@ and applied):
 
 Honest limits: the action fails the workflow step when the verdict reaches
 `fail-on` — it blocks a merge only if your branch protection requires this
-check. For PRs from forks the token is read-only, so the bot steps skip
-(the verdict still lands in the step summary); comments are deduplicated since round 8 — each run patches the single marked github-actions[bot] comment instead of posting a new one (proven live on PR #6: run 47666051176 posted comment 7459735946, run 47666474606 updated the same comment; exactly 1 marked bot comment — see docs/evidence/pr-bot-dedup-20261206.md); suggestions only appear for Safe-Fixer patches on
-`allow_fix` verdicts. Default `fail-on: block` does not fail on ESCALATE
-(an auth-check removal escalates at risk 55; set `fail-on: escalate` to
-fail on that). It never executes PR code. Live mode needs
+check. `fail-on` presets: `block` (default) fails the job only on BLOCK;
+`escalate` fails on BLOCK or any ESCALATE; `escalate-high` fails on BLOCK or
+ESCALATE with risk ≥ 70 (top quarter of the 40–79 ESCALATE band — an
+auth-check removal at risk 55 passes, the live requests#7640 run at risk 86
+fails); `none` never fails. **Fork PRs:** the token is read-only on forks,
+so the action uploads a `gatekeeper-verdict` artifact instead of posting —
+and a companion workflow (`.github/workflows/gatekeeper-fork-commenter.yml`,
+`workflow_run` on CI, runs in the base-repo context with a write token)
+downloads it and posts the comment / Check Run / suggestion. It never checks
+out PR code and never executes PR code; it only parses the artifact as data.
+Full design + safety argument:
+[`docs/evidence/fork-pr-pattern-20261206.md`](docs/evidence/fork-pr-pattern-20261206.md).
+Honest limit: the fork handoff is validated by structure tests + dry-run
+simulation only — **not yet proven live on a real fork PR** (needs a second
+GitHub account, which this project does not have); the commenter fired and
+skipped cleanly on the first CI run after the pattern landed (push, not PR).
+Comments are deduplicated since round 8 — each run patches the single marked github-actions[bot] comment instead of posting a new one (proven live on PR #6: run 47666051176 posted comment 7459735946, run 47666474606 updated the same comment; exactly 1 marked bot comment — see docs/evidence/pr-bot-dedup-20261206.md); suggestions only appear for Safe-Fixer patches on
+`allow_fix` verdicts. It never executes PR code. Live mode needs
 `GEMINI_API_KEY` / `ANTHROPIC_API_KEY` secrets.
 
 ## Quickstart (local, < 15 min)
