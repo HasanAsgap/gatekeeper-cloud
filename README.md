@@ -67,8 +67,10 @@ no signup.
    vs live AI side by side (1–3 LLM calls: a 2nd round only when the reviewer
    fetches another file): a zero-regex indirect injection,
    a missing-ownership IDOR on payouts, a double-spend race, and the
-   multi-turn auth check (static: escalate → live: block) — all four are
-   cases the deterministic gate misses and live Gemini + PolicyGate blocks.
+   multi-turn auth check (static: escalate → live: block) — only the
+   zero-regex injection slips through the deterministic gate (ALLOW_FIX);
+   the other three are already caught as ESCALATE by static rules, and live
+   Gemini + PolicyGate lifts them to BLOCK with a semantic finding.
    `python -m gatekeeper_cloud.eval --live` reports the same thing as a
    **Live AI Semantic Recall** metric (skips cleanly without an LLM key).
    GOV-881 — the zero-regex injection from the earlier Carbon review, whose
@@ -160,7 +162,7 @@ real public PR — psf/requests#7640 → ESCALATE 40 (deterministic) — and
 against a secret-leak diff → BLOCK 100, exit 2 (step fails). Full proof:
 [`docs/evidence/action-proof-20261206.md`](docs/evidence/action-proof-20261206.md).
 
-**PR bot (stretch ronde 7, proven on real runs):** with
+**PR bot (proven on real runs):** with
 `post-comment: "true"` + `github-token: ${{ secrets.GITHUB_TOKEN }}` the
 action also posts the verdict as a PR comment, creates a Check Run
 (`success` / `neutral` / `failure` from the verdict), and posts the

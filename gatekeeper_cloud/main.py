@@ -472,8 +472,17 @@ function renderTabs(){
     `<button class="${k===activeTab?'active':''}" onclick="setTab('${k}')">${label}</button>`).join('');
 }
 function setTab(k){ activeTab = k; renderTabs(); renderFixtures(); }
+// Tab filter: the AI Lift ⚡ tab shows every fixture flagged ai_lift (their
+// category is not 'ai-lift' for all of them — ai-multiturn-auth-check is
+// category 'multiturn'), and the Real OSS tab shows the 'oss' suite
+// (category is never 'oss' — OSS fixtures carry category safe/risky/
+// ambiguous). Every other tab filters by category; All shows everything.
 function renderFixtures(){
-  const list = allFixtures.filter(f => activeTab==='all' || f.category===activeTab);
+  const list = allFixtures.filter(f =>
+    activeTab==='all' ? true :
+    activeTab==='ai-lift' ? f.ai_lift :
+    activeTab==='oss' ? f.suite==='oss' :
+    f.category===activeTab);
   document.getElementById('fixtures').innerHTML = list.map(f => {
     // AI Lift fixtures: the deterministic verdict is the BASELINE the static
     // rules see, not the expected outcome — show static → live and offer
@@ -497,8 +506,9 @@ function renderAiLift(){
   if(!lift.length){ box.innerHTML=''; return; }
   box.innerHTML =
     `<div class="lift-banner"><h3 style="margin:.2rem 0">⚡ Neuro-Symbolic AI Lift — what the AI adds</h3>
-     <small>Static rules alone cannot safely decide these cases — every one of them
-     slips through the deterministic gate. One click runs both modes side by side
+     <small>Static rules alone cannot safely decide these cases — one slips
+     through as ALLOW_FIX, and the other three are caught only as ESCALATE,
+     with no semantic finding on the real flaw. One click runs both modes side by side
      (deterministic: 0 LLM calls, live: 1–3 LLM calls — a 2nd round only when the reviewer fetches another file, +1 retry only if round 2 comes back empty) and shows the exact risk lift.</small>
      ${lift.map(f => `<div class="fixture" style="margin-top:.6rem"><small><b>${esc(f.title)}</b><br>${esc(f.id)} · static: ${esc(f.expected_verdict)} → live: <b>${esc(f.expected_live_verdict)}</b><br>${esc(f.live_note||'')}</small>
      <button class="primary" onclick="runCompare('${esc(f.id)}')">⚡ Compare</button></div>`).join('')}</div>`;
@@ -569,7 +579,7 @@ function liveLabel(j){
 }
 // The header badge (#mode) is set once by loadMode() from /healthz and
 // reflects SERVER status (live vs deterministic stub) — never the mode of
-// the last run. Each result card carries its own mode badge (fix ronde 3:
+// the last run. Each result card carries its own mode badge (earlier bug:
 // setHeaderBadge used to overwrite the global badge with the last run's
 // mode, so one deterministic run made a live server look like a stub
 // until reload).
