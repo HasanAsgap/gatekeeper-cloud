@@ -35,10 +35,9 @@ every push.
 ## Live proof — PR #6
 
 - PR: https://github.com/HasanAsgap/gatekeeper-cloud/pull/6
-- Run 1 (PR opened): _TBD — run URL, comment id, verdict/risk_
-- Run 2 (second push): _TBD — run URL, SAME comment id updated
-  (updated_at), bot comments with marker on the PR: 1_
-- CI test job on the PR: pytest _TBD_ (incl. 10 new tests) + eval 70/70.
+- Run 1 (PR opened): https://github.com/HasanAsgap/gatekeeper-cloud/actions/runs/47666051176 — dogfood job success; log `posted new PR comment 7459735946 on #6` (ESCALATE 100/100, 6 Dec 22:18 WIB); comment created 2026-12-06T15:18:21Z with the marker.
+- Run 2 (second push, commit 913ec09 test-path fix): https://github.com/HasanAsgap/gatekeeper-cloud/actions/runs/47666474606 — dogfood job success; log `updated PR comment 7459735946 on #6` (ESCALATE 100/100, gate run d2600ecd4fd3, 6 Dec 22:22 WIB). Same comment id, updated_at 2026-12-06T15:22:16Z. Bot comments with the marker on the PR: exactly 1 (the other comment is Vercel's own, no marker).
+- CI test job on the PR (run 47666474606): pytest **214 passed** (204 + 10 new, 33.41s) + eval **70/70** (36/36 + 24/24 + 10/10), recall 49/49, false escalation 0/21, unsafe auto-fix 0.
 
 ## Honest limits (unchanged)
 
