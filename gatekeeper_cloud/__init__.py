@@ -1,4 +1,4 @@
-"""Gatekeeper Cloud — multi-agent PR safety gate.
+"""Gatekeeper Cloud — neuro-symbolic PR safety gate.
 
 Agents that know when to STOP. Policy is enforced in code, not in prompts.
 """

@@ -384,7 +384,7 @@ progress{width:100%}
 .err{background:#fdecea;border:1px solid #cf222e;border-radius:8px;padding:.75rem 1rem}
 </style></head><body>
 <h1>🛡 Gatekeeper Cloud</h1>
-<p>Multi-agent PR safety gate — agents that know when to <b>STOP</b>.
+<p>Neuro-symbolic PR safety gate — a pipeline that knows when to <b>STOP</b>.
 <span class="badge stub" id="mode">Checking LLM status…</span>
 <small id="mode-note"></small></p>
 <p><small>Policy is enforced in code, not in prompts. Nothing is merged, deployed,
@@ -400,7 +400,7 @@ See <a href="https://github.com/HasanAsgap/gatekeeper-cloud">repo</a>.</small></
       <select id="mode-sel">
         <option value="auto" selected>Auto (live LLM if a key is set, else deterministic)</option>
         <option value="deterministic">Deterministic only (no LLM calls)</option>
-        <option value="live">Live multi-agent (LLM reviewer + PolicyGate)</option>
+        <option value="live">Live pipeline (LLM reviewer + PolicyGate)</option>
       </select>
     </label>
   </div>

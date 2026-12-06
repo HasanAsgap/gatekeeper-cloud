@@ -1,4 +1,4 @@
-"""Orchestrator — hybrid neuro-symbolic multi-agent loop with PolicyGate & Kill Switch.
+"""Orchestrator — hybrid neuro-symbolic pipeline with PolicyGate & Kill Switch.
 
 Pipeline (every agent step is checked by PolicyGate and logged):
   1. RiskAssessor (READ_FILE) — deterministic pre-gate + allowlist-first classifier.
@@ -179,7 +179,7 @@ class Orchestrator:
                 classification=classification.kinds,
             )
 
-        # 2. Live Multi-Agent LLM Reviewer (runs when live mode is active or requested).
+        # 2. Live LLM Reviewer (runs when live mode is active or requested).
         llm_cfg = resolve_llm_config(pr.mode if pr.mode != "auto" else None)
         live_requested = (pr.mode == "live") or (llm_cfg.mode == "live")
         llm_review: LLMReviewResult | None = None

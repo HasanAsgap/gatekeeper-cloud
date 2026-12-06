@@ -1,5 +1,5 @@
 name: "Gatekeeper Cloud PR Safety Gate"
-description: "Neuro-symbolic multi-agent PR safety gate with code-enforced PolicyGate. Never executes untrusted PR code."
+description: "Neuro-symbolic PR safety gate with code-enforced PolicyGate. Never executes untrusted PR code."
 author: "Hasan Asgap"
 
 inputs:
