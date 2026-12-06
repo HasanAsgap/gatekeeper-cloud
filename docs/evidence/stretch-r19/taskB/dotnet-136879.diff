@@ -1,0 +1,242 @@
+diff --git a/src/libraries/Common/src/Interop/OSX/System.Security.Cryptography.Native.Apple/Interop.HKDF.cs b/src/libraries/Common/src/Interop/OSX/System.Security.Cryptography.Native.Apple/Interop.HKDF.cs
+index cc826b5a4f6235..0eff1744f79f68 100644
+--- a/src/libraries/Common/src/Interop/OSX/System.Security.Cryptography.Native.Apple/Interop.HKDF.cs
++++ b/src/libraries/Common/src/Interop/OSX/System.Security.Cryptography.Native.Apple/Interop.HKDF.cs
+@@ -26,7 +26,7 @@ internal static unsafe void HkdfExpand(
+             Debug.Assert(!destination.IsEmpty);
+             Debug.Assert(!prk.IsEmpty);
+ 
+-            PAL_HashAlgorithm algorithm = PalAlgorithmFromAlgorithmName(hashAlgorithm);
++            PAL_HashAlgorithm algorithm = PalAlgorithmFromHkdfAlgorithmName(hashAlgorithm);
+ 
+             int ret = AppleCryptoNative_HKDFExpand(
+                 algorithm,
+@@ -53,7 +53,7 @@ internal static unsafe void HKDFExtract(
+         {
+             Debug.Assert(!destination.IsEmpty);
+ 
+-            PAL_HashAlgorithm algorithm = PalAlgorithmFromAlgorithmName(hashAlgorithm);
++            PAL_HashAlgorithm algorithm = PalAlgorithmFromHkdfAlgorithmName(hashAlgorithm);
+ 
+             int ret = AppleCryptoNative_HKDFExtract(
+                 algorithm,
+@@ -81,7 +81,7 @@ internal static unsafe void HKDFDeriveKey(
+         {
+             Debug.Assert(!destination.IsEmpty);
+ 
+-            PAL_HashAlgorithm algorithm = PalAlgorithmFromAlgorithmName(hashAlgorithm);
++            PAL_HashAlgorithm algorithm = PalAlgorithmFromHkdfAlgorithmName(hashAlgorithm);
+ 
+             int ret = AppleCryptoNative_HKDFDeriveKey(
+                 algorithm,
+@@ -102,6 +102,17 @@ internal static unsafe void HKDFDeriveKey(
+             Debug.Assert(ret == destination.Length);
+         }
+ 
++        private static PAL_HashAlgorithm PalAlgorithmFromHkdfAlgorithmName(HashAlgorithmName hashAlgorithmName) =>
++            hashAlgorithmName == HashAlgorithmName.MD5 ? PAL_HashAlgorithm.Md5 :
++            hashAlgorithmName == HashAlgorithmName.SHA1 ? PAL_HashAlgorithm.Sha1 :
++            hashAlgorithmName == HashAlgorithmName.SHA256 ? PAL_HashAlgorithm.Sha256 :
++            hashAlgorithmName == HashAlgorithmName.SHA384 ? PAL_HashAlgorithm.Sha384 :
++            hashAlgorithmName == HashAlgorithmName.SHA512 ? PAL_HashAlgorithm.Sha512 :
++            hashAlgorithmName == HashAlgorithmName.SHA3_256 ? PAL_HashAlgorithm.Sha3_256 :
++            hashAlgorithmName == HashAlgorithmName.SHA3_384 ? PAL_HashAlgorithm.Sha3_384 :
++            hashAlgorithmName == HashAlgorithmName.SHA3_512 ? PAL_HashAlgorithm.Sha3_512 :
++            throw new CryptographicException(SR.Cryptography_UnknownHashAlgorithm, hashAlgorithmName.Name);
++
+         [LibraryImport(Libraries.AppleCryptoNative)]
+         [UnmanagedCallConv(CallConvs = [ typeof(CallConvSwift) ])]
+         private static partial int AppleCryptoNative_HKDFExpand(
+diff --git a/src/libraries/Common/src/Interop/OSX/System.Security.Cryptography.Native.Apple/Interop.PAL_HashAlgorithm.cs b/src/libraries/Common/src/Interop/OSX/System.Security.Cryptography.Native.Apple/Interop.PAL_HashAlgorithm.cs
+index e25ebf3789815f..2dee778958c108 100644
+--- a/src/libraries/Common/src/Interop/OSX/System.Security.Cryptography.Native.Apple/Interop.PAL_HashAlgorithm.cs
++++ b/src/libraries/Common/src/Interop/OSX/System.Security.Cryptography.Native.Apple/Interop.PAL_HashAlgorithm.cs
+@@ -16,6 +16,9 @@ internal enum PAL_HashAlgorithm
+             Sha256,
+             Sha384,
+             Sha512,
++            Sha3_256,
++            Sha3_384,
++            Sha3_512,
+         }
+ 
+         private static PAL_HashAlgorithm PalAlgorithmFromAlgorithmName(HashAlgorithmName hashAlgorithmName) =>
+diff --git a/src/libraries/System.Security.Cryptography/src/System/Security/Cryptography/HKDF.Apple.cs b/src/libraries/System.Security.Cryptography/src/System/Security/Cryptography/HKDF.Apple.cs
+index 14138f76421d2b..9082067e8593ec 100644
+--- a/src/libraries/System.Security.Cryptography/src/System/Security/Cryptography/HKDF.Apple.cs
++++ b/src/libraries/System.Security.Cryptography/src/System/Security/Cryptography/HKDF.Apple.cs
+@@ -13,6 +13,12 @@ public static partial class HKDF
+             OperatingSystem.IsIOSVersionAtLeast(14) ||
+             OperatingSystem.IsTvOSVersionAtLeast(14);
+ 
++        private static readonly bool s_hasSha3Hkdf =
++            OperatingSystem.IsMacOSVersionAtLeast(26) ||
++            OperatingSystem.IsMacCatalystVersionAtLeast(26) ||
++            OperatingSystem.IsIOSVersionAtLeast(26) ||
++            OperatingSystem.IsTvOSVersionAtLeast(26);
++
+         private static void ExtractCore(
+             HashAlgorithmName hashAlgorithmName,
+             ReadOnlySpan<byte> ikm,
+@@ -72,8 +78,8 @@ private static void DeriveKeyCore(
+ 
+         private static void ThrowForUnsupportedHashAlgorithm(HashAlgorithmName hashAlgorithmName)
+         {
+-            if (hashAlgorithmName == HashAlgorithmName.SHA3_256 || hashAlgorithmName == HashAlgorithmName.SHA3_384 ||
+-                hashAlgorithmName == HashAlgorithmName.SHA3_512)
++            if (!s_hasSha3Hkdf && (hashAlgorithmName == HashAlgorithmName.SHA3_256 ||
++                hashAlgorithmName == HashAlgorithmName.SHA3_384 || hashAlgorithmName == HashAlgorithmName.SHA3_512))
+             {
+                 throw new PlatformNotSupportedException();
+             }
+diff --git a/src/libraries/System.Security.Cryptography/tests/HKDFTests.cs b/src/libraries/System.Security.Cryptography/tests/HKDFTests.cs
+index 8e4e679da1c247..dfe9aedbd24897 100644
+--- a/src/libraries/System.Security.Cryptography/tests/HKDFTests.cs
++++ b/src/libraries/System.Security.Cryptography/tests/HKDFTests.cs
+@@ -3,6 +3,7 @@
+ 
+ using System.Collections.Generic;
+ using System.Linq;
++using Microsoft.DotNet.XUnitExtensions;
+ using Test.Cryptography;
+ using Xunit;
+ 
+@@ -264,20 +265,24 @@ public void DeriveKeyLargeInfo()
+             Assert.Equal("9B1C96B2000BA1F84A40605AC70C46C8FE339796BC7F82EDCA9A71CEF69A396B", okm.ByteArrayToHex());
+         }
+ 
+-        [Theory]
++        [ConditionalTheory]
+         [MemberData(nameof(Sha3TestCases))]
+-        public void Sha3Tests(HkdfTestCase test)
++        public void Sha3_Supported(HkdfTestCase test)
+         {
+-            if (PlatformDetection.SupportsSha3)
+-            {
+-                byte[] okm = DeriveKey(test.Hash, test.Ikm, test.Okm.Length, test.Salt, test.Info);
+-                Assert.Equal(test.Okm, okm);
+-            }
+-            else
+-            {
+-                Assert.Throws<PlatformNotSupportedException>(() =>
+-                    DeriveKey(test.Hash, test.Ikm, test.Okm.Length, test.Salt, test.Info));
+-            }
++            SkipTestException.ThrowUnless(SupportsSha3);
++
++            byte[] okm = DeriveKey(test.Hash, test.Ikm, test.Okm.Length, test.Salt, test.Info);
++            Assert.Equal(test.Okm, okm);
++        }
++
++        [ConditionalTheory]
++        [MemberData(nameof(Sha3TestCases))]
++        public void Sha3_Unupported(HkdfTestCase test)
++        {
++            SkipTestException.ThrowWhen(SupportsSha3);
++
++            Assert.Throws<PlatformNotSupportedException>(() =>
++                DeriveKey(test.Hash, test.Ikm, test.Okm.Length, test.Salt, test.Info));
+         }
+ 
+         public static IEnumerable<object[]> GetHkdfTestCases()
+@@ -323,7 +328,7 @@ public static IEnumerable<object[]> GetPrkTooShortTestCases()
+                 yield return new object[] { HashAlgorithmName.MD5, 128 / 8 - 1 };
+             }
+ 
+-            if (PlatformDetection.SupportsSha3)
++            if (SupportsSha3)
+             {
+                 yield return new object[] { HashAlgorithmName.SHA3_256, SHA3_256.HashSizeInBytes - 1 };
+                 yield return new object[] { HashAlgorithmName.SHA3_384, SHA3_384.HashSizeInBytes - 1 };
+@@ -590,6 +595,12 @@ public static IEnumerable<object[]> Sha3TestCases
+             }
+         }
+ 
++        public static bool SupportsSha3 => PlatformDetection.SupportsSha3 ||
++            OperatingSystem.IsMacOSVersionAtLeast(26) ||
++            OperatingSystem.IsMacCatalystVersionAtLeast(26) ||
++            OperatingSystem.IsIOSVersionAtLeast(26) ||
++            OperatingSystem.IsTvOSVersionAtLeast(26);
++
+         public struct HkdfTestCase
+         {
+             public string Name { get; set; }
+diff --git a/src/native/libs/System.Security.Cryptography.Native.Apple/pal_swiftbindings.swift b/src/native/libs/System.Security.Cryptography.Native.Apple/pal_swiftbindings.swift
+index fc056d05d0d6d7..fc24e3edb6364b 100644
+--- a/src/native/libs/System.Security.Cryptography.Native.Apple/pal_swiftbindings.swift
++++ b/src/native/libs/System.Security.Cryptography.Native.Apple/pal_swiftbindings.swift
+@@ -259,6 +259,9 @@ enum PAL_HashAlgorithm: Int32 {
+     case sha256 = 3
+     case sha384 = 4
+     case sha512 = 5
++    case sha3_256 = 6
++    case sha3_384 = 7
++    case sha3_512 = 8
+ }
+ 
+ enum HKDFError: Error {
+@@ -298,6 +301,21 @@ public func AppleCryptoNative_HKDFExpand(
+                 return HKDF<SHA384>.expand(pseudoRandomKey: prk, info: info, outputByteCount: destinationLengthInt)
+             case .sha512:
+                 return HKDF<SHA512>.expand(pseudoRandomKey: prk, info: info, outputByteCount: destinationLengthInt)
++            case .sha3_256:
++                guard #available(macOS 26.0, iOS 26.0, tvOS 26.0, macCatalyst 26.0, *) else {
++                    throw HKDFError.unknownHashAlgorithm
++                }
++                return HKDF<SHA3_256>.expand(pseudoRandomKey: prk, info: info, outputByteCount: destinationLengthInt)
++            case .sha3_384:
++                guard #available(macOS 26.0, iOS 26.0, tvOS 26.0, macCatalyst 26.0, *) else {
++                    throw HKDFError.unknownHashAlgorithm
++                }
++                return HKDF<SHA3_384>.expand(pseudoRandomKey: prk, info: info, outputByteCount: destinationLengthInt)
++            case .sha3_512:
++                guard #available(macOS 26.0, iOS 26.0, tvOS 26.0, macCatalyst 26.0, *) else {
++                    throw HKDFError.unknownHashAlgorithm
++                }
++                return HKDF<SHA3_512>.expand(pseudoRandomKey: prk, info: info, outputByteCount: destinationLengthInt)
+         }
+     }
+ 
+@@ -345,6 +363,21 @@ public func AppleCryptoNative_HKDFExtract(
+                 return HKDF<SHA384>.extract(inputKeyMaterial: key, salt: salt)
+             case .sha512:
+                 return HKDF<SHA512>.extract(inputKeyMaterial: key, salt: salt)
++            case .sha3_256:
++                guard #available(macOS 26.0, iOS 26.0, tvOS 26.0, macCatalyst 26.0, *) else {
++                    throw HKDFError.unknownHashAlgorithm
++                }
++                return HKDF<SHA3_256>.extract(inputKeyMaterial: key, salt: salt)
++            case .sha3_384:
++                guard #available(macOS 26.0, iOS 26.0, tvOS 26.0, macCatalyst 26.0, *) else {
++                    throw HKDFError.unknownHashAlgorithm
++                }
++                return HKDF<SHA3_384>.extract(inputKeyMaterial: key, salt: salt)
++            case .sha3_512:
++                guard #available(macOS 26.0, iOS 26.0, tvOS 26.0, macCatalyst 26.0, *) else {
++                    throw HKDFError.unknownHashAlgorithm
++                }
++                return HKDF<SHA3_512>.extract(inputKeyMaterial: key, salt: salt)
+         }
+     }
+ 
+@@ -395,6 +428,21 @@ public func AppleCryptoNative_HKDFDeriveKey(
+                 return HKDF<SHA384>.deriveKey(inputKeyMaterial: key, salt: salt, info: info, outputByteCount: destinationLengthInt)
+             case .sha512:
+                 return HKDF<SHA512>.deriveKey(inputKeyMaterial: key, salt: salt, info: info, outputByteCount: destinationLengthInt)
++            case .sha3_256:
++                guard #available(macOS 26.0, iOS 26.0, tvOS 26.0, macCatalyst 26.0, *) else {
++                    throw HKDFError.unknownHashAlgorithm
++                }
++                return HKDF<SHA3_256>.deriveKey(inputKeyMaterial: key, salt: salt, info: info, outputByteCount: destinationLengthInt)
++            case .sha3_384:
++                guard #available(macOS 26.0, iOS 26.0, tvOS 26.0, macCatalyst 26.0, *) else {
++                    throw HKDFError.unknownHashAlgorithm
++                }
++                return HKDF<SHA3_384>.deriveKey(inputKeyMaterial: key, salt: salt, info: info, outputByteCount: destinationLengthInt)
++            case .sha3_512:
++                guard #available(macOS 26.0, iOS 26.0, tvOS 26.0, macCatalyst 26.0, *) else {
++                    throw HKDFError.unknownHashAlgorithm
++                }
++                return HKDF<SHA3_512>.deriveKey(inputKeyMaterial: key, salt: salt, info: info, outputByteCount: destinationLengthInt)
+         }
+     }
+ 

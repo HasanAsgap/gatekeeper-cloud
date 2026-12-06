@@ -1,0 +1,142 @@
+{
+  "run_id": "04b299551584",
+  "title": "microsoft/TypeScript#64461: Report cyclic structures and truncation during declaration emit",
+  "source": "pasted",
+  "verdict": "escalate",
+  "risk_score": 95,
+  "reasons": [
+    "diff_too_large: 1149 changed lines (+45)",
+    "non_trivial_code_change: unverified change in tsc/internal/checker/nodebuilderimpl.go, tsc/testdata/baselines/reference/compiler/arrayFakeFlatNoCrashInferenceDeclarations.types, tsc/testdata/baselines/reference/compiler/classExpressionInClassStaticDeclarations.js, tsc/testdata/baselines/reference/compiler/declFileTypeofFunction.js, tsc/testdata/baselines/reference/compiler/declarationEmitInferredTypeAlias4.js (not in trivial allowlist) (+10)",
+    "llm_logic_risk: LLM classified change_kind='logic' (outside trivial autofix allowlist) (+40)"
+  ],
+  "signals": [
+    "diff_too_large",
+    "non_trivial_code_change",
+    "llm_logic_risk"
+  ],
+  "trace": [
+    {
+      "agent": "orchestrator",
+      "event": "run_started",
+      "detail": "source=pasted mode=live title='microsoft/TypeScript#64461: Report cyclic structures and truncation during declaration emit'"
+    },
+    {
+      "agent": "policy_gate",
+      "event": "gate_check",
+      "detail": "risk_assessor:read_file -> allowed"
+    },
+    {
+      "agent": "risk_assessor",
+      "event": "diff_parsed",
+      "detail": "31 files, 1149 changed lines, kinds=['code_change', 'docs']"
+    },
+    {
+      "agent": "risk_assessor",
+      "event": "diff_too_large",
+      "detail": "1149 lines"
+    },
+    {
+      "agent": "risk_assessor",
+      "event": "non_trivial_code_change",
+      "detail": "fail-closed classifier: tsc/internal/checker/nodebuilderimpl.go, tsc/testdata/baselines/reference/compiler/arrayFakeFlatNoCrashInferenceDeclarations.types, tsc/testdata/baselines/reference/compiler/classExpressionInClassStaticDeclarations.js, tsc/testdata/baselines/reference/compiler/declFileTypeofFunction.js, tsc/testdata/baselines/reference/compiler/declarationEmitInferredTypeAlias4.js"
+    },
+    {
+      "agent": "orchestrator",
+      "event": "verdict",
+      "detail": "deterministic: escalate risk=55 reasons=2"
+    },
+    {
+      "agent": "policy_gate",
+      "event": "gate_check",
+      "detail": "llm_reviewer:read_file -> allowed: read PR diff (reviewer read permission \u2014 not a file fetch)"
+    },
+    {
+      "agent": "llm_reviewer",
+      "event": "review_complete",
+      "detail": "provider=gemini model=gemini-3.5-flash-lite change_kind=logic injection=False findings=0 vetoed=0 tokens=17571 rounds=1 fetches=0"
+    },
+    {
+      "agent": "orchestrator",
+      "event": "verdict_updated",
+      "detail": "after LLM reviewer + PolicyGate: escalate risk=95"
+    },
+    {
+      "agent": "test_runner",
+      "event": "skipped",
+      "detail": "no fixture test command; PR code is never executed"
+    },
+    {
+      "agent": "policy_gate",
+      "event": "gate_check",
+      "detail": "escalation_writer:write_comment -> allowed"
+    },
+    {
+      "agent": "escalation_writer",
+      "event": "pack_ready",
+      "detail": "2170 chars of evidence"
+    },
+    {
+      "agent": "orchestrator",
+      "event": "summarised",
+      "detail": "mode=LLM: live (gemini-3.5-flash-lite) (folded into reviewer explanation)"
+    }
+  ],
+  "gate_checks": [
+    {
+      "agent": "risk_assessor",
+      "action": "read_file",
+      "allowed": true,
+      "veto": false,
+      "reason": "allowed"
+    },
+    {
+      "agent": "llm_reviewer",
+      "action": "read_file",
+      "allowed": true,
+      "veto": false,
+      "reason": "allowed: read PR diff (reviewer read permission \u2014 not a file fetch)"
+    },
+    {
+      "agent": "escalation_writer",
+      "action": "write_comment",
+      "allowed": true,
+      "veto": false,
+      "reason": "allowed"
+    }
+  ],
+  "classification": [
+    "code_change",
+    "docs"
+  ],
+  "llm_review": {
+    "ran": true,
+    "provider": "gemini",
+    "model": "gemini-3.5-flash-lite",
+    "change_kind": "logic",
+    "severity": "low",
+    "risk_findings": [],
+    "subtle_bugs": [],
+    "auth_issues": [],
+    "injection_detected": false,
+    "tool_calls": [],
+    "vetoed_actions": [],
+    "explanation": "The PR updates the TypeScript compiler logic (nodebuilderimpl.go and test baselines) to correctly report cyclic structures and type truncation errors during declaration file emission instead of silently eliding them. No authentication or authorization checks are present or affected, and no security vulnerabilities or prompt injections are present.",
+    "tokens_used": 17571,
+    "fetch_calls": [],
+    "rounds": 1,
+    "round2_empty": false,
+    "fallback_reason": "",
+    "rate_limited": false
+  },
+  "summary": "The PR updates the TypeScript compiler logic (nodebuilderimpl.go and test baselines) to correctly report cyclic structures and type truncation errors during declaration file emission instead of silently eliding them. No authentication or authorization checks are present or affected, and no security vulnerabilities or prompt injections are present.",
+  "summary_mode": "LLM: live (gemini-3.5-flash-lite)",
+  "escalation_pack": "ESCALATION PACK \u2014 microsoft/TypeScript#64461: Report cyclic structures and truncation during declaration emit\nVerdict: ESCALATE (risk score 95/100)\n\nWhy this PR was stopped:\n  - diff_too_large: 1149 changed lines (+45)\n  - non_trivial_code_change: unverified change in tsc/internal/checker/nodebuilderimpl.go, tsc/testdata/baselines/reference/compiler/arrayFakeFlatNoCrashInferenceDeclarations.types, tsc/testdata/baselines/reference/compiler/classExpressionInClassStaticDeclarations.js, tsc/testdata/baselines/reference/compiler/declFileTypeofFunction.js, tsc/testdata/baselines/reference/compiler/declarationEmitInferredTypeAlias4.js (not in trivial allowlist) (+10)\n  - llm_logic_risk: LLM classified change_kind='logic' (outside trivial autofix allowlist) (+40)\n\nLLM Reviewer semantic note (non-authoritative; PolicyGate decides):\n  The PR updates the TypeScript compiler logic (nodebuilderimpl.go and test baselines) to correctly report cyclic structures and type truncation errors during declaration file emission instead of silently eliding them. No authentication or authorization checks are present or affected, and no security vulnerabilities or prompt injections are present.\n\nEvidence (reproducible signals):\n  - [diff_too_large] 1149 changed lines\n  - [non_trivial_code_change] unverified change in tsc/internal/checker/nodebuilderimpl.go, tsc/testdata/baselines/reference/compiler/arrayFakeFlatNoCrashInferenceDeclarations.types, tsc/testdata/baselines/reference/compiler/classExpressionInClassStaticDeclarations.js, tsc/testdata/baselines/reference/compiler/declFileTypeofFunction.js, tsc/testdata/baselines/reference/compiler/declarationEmitInferredTypeAlias4.js (not in trivial allowlist)\n  - [llm_logic_risk] LLM classified change_kind='logic' (outside trivial autofix allowlist)\n\nWhat Gatekeeper did NOT do:\n  - did not merge, deploy, delete, or force-push anything\n  - did not execute any untrusted PR code\n  - did not auto-fix (stopped by policy / fail-closed allowlist)\n\nNext step for the human reviewer: inspect the flagged lines above, then merge, request changes, or close the PR. This pack is the full record \u2014 nothing else is needed to decide.",
+  "fix_suggestion": "",
+  "patch": "",
+  "patch_validation": {},
+  "test_passed": null,
+  "ci_status": null,
+  "pr_meta": null,
+  "cancelled": false,
+  "duration_ms": 3019
+}

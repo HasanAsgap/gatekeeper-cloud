@@ -1,0 +1,390 @@
+diff --git a/docs/design/datacontracts/StackWalk.md b/docs/design/datacontracts/StackWalk.md
+index a2a37a03a29a4c..5451d9d86ded79 100644
+--- a/docs/design/datacontracts/StackWalk.md
++++ b/docs/design/datacontracts/StackWalk.md
+@@ -56,8 +56,8 @@ IEnumerable<IStackDataFrameHandle> CreateStackWalk(
+     byte[] contextBuffer,
+     bool isFirst = true);
+ 
+-// Gets the thread context at the given stack dataframe.
+-byte[] GetRawContext(IStackDataFrameHandle stackDataFrameHandle);
++// Gets a read-only view of the context snapshot retained by the given stack dataframe.
++ReadOnlySpan<byte> GetRawContext(IStackDataFrameHandle stackDataFrameHandle);
+ 
+ // Gets the Frame address at the given stack dataframe. Returns TargetPointer.Null if the current dataframe does not have a valid Frame.
+ TargetPointer GetFrameAddress(IStackDataFrameHandle stackDataFrameHandle);
+@@ -596,14 +596,15 @@ IEnumerable<IStackDataFrameHandle> CreateStackWalk(ThreadData threadData);
+ 
+ The rest of the APIs convey state about the stack walk at a given point which fall out of the stack walking algorithm relatively simply.
+ 
+-`GetRawContext` Retrieves the raw Windows style thread context of the current frame as a byte array. The size and shape of the context is platform dependent.
++`GetRawContext` retrieves the raw Windows style thread context of the current frame as a read-only span.
++The size and shape of the context is platform dependent.
+ 
+ * On Windows the context is defined directly in Windows header `winnt.h`. See [CONTEXT structure](https://learn.microsoft.com/en-us/windows/win32/api/winnt/ns-winnt-context) for more info.
+ * On non-Windows platform the context's are defined in `src/coreclr/pal/inc/pal.h` and should mimic the Windows structure.
+ 
+ This context is not guaranteed to be complete. Not all capital "F" Frames store the entire context, some only store the IP/SP/FP. Therefore, at points where the context is based on these Frames it will be incomplete.
+ ```csharp
+-byte[] GetRawContext(IStackDataFrameHandle stackDataFrameHandle);
++ReadOnlySpan<byte> GetRawContext(IStackDataFrameHandle stackDataFrameHandle);
+ ```
+ 
+ `GetFrameAddress` gets the address of the current capital "F" Frame. This is only valid if the `IStackDataFrameHandle` is at a point where the context is based on a capital "F" Frame. For example, it is not valid when when the current context was created by using the stack frame unwinder.
+diff --git a/src/native/managed/cdac/Microsoft.Diagnostics.DataContractReader.Abstractions/Contracts/IStackWalk.cs b/src/native/managed/cdac/Microsoft.Diagnostics.DataContractReader.Abstractions/Contracts/IStackWalk.cs
+index f86ca12ee4c699..031d5a5c4e2e2f 100644
+--- a/src/native/managed/cdac/Microsoft.Diagnostics.DataContractReader.Abstractions/Contracts/IStackWalk.cs
++++ b/src/native/managed/cdac/Microsoft.Diagnostics.DataContractReader.Abstractions/Contracts/IStackWalk.cs
+@@ -90,7 +90,7 @@ public interface IStackWalk : IContract
+     IEnumerable<IStackDataFrameHandle> CreateStackWalk(ThreadData threadData) => throw new NotImplementedException();
+     IEnumerable<IStackDataFrameHandle> CreateStackWalk(ThreadData threadData, byte[] contextBuffer, bool isFirst = true) => throw new NotImplementedException();
+     IReadOnlyList<StackReferenceData> WalkStackReferences(ThreadData threadData, bool resolveInteriorPointers) => throw new NotImplementedException();
+-    byte[] GetRawContext(IStackDataFrameHandle stackDataFrameHandle) => throw new NotImplementedException();
++    ReadOnlySpan<byte> GetRawContext(IStackDataFrameHandle stackDataFrameHandle) => throw new NotImplementedException();
+     TargetPointer GetFrameAddress(IStackDataFrameHandle stackDataFrameHandle) => throw new NotImplementedException();
+     TargetPointer GetRuntimeFramePointer(IStackDataFrameHandle stackDataFrameHandle) => throw new NotImplementedException();
+     TargetPointer GetContextFramePointer(IStackDataFrameHandle stackDataFrameHandle) => throw new NotImplementedException();
+diff --git a/src/native/managed/cdac/Microsoft.Diagnostics.DataContractReader.Contracts/Contracts/Debugger/Debugger_1.cs b/src/native/managed/cdac/Microsoft.Diagnostics.DataContractReader.Contracts/Contracts/Debugger/Debugger_1.cs
+index 9e9d3118f50dd0..3c6c7dca2bfb2d 100644
+--- a/src/native/managed/cdac/Microsoft.Diagnostics.DataContractReader.Contracts/Contracts/Debugger/Debugger_1.cs
++++ b/src/native/managed/cdac/Microsoft.Diagnostics.DataContractReader.Contracts/Contracts/Debugger/Debugger_1.cs
+@@ -291,7 +291,7 @@ TargetPointer IDebugger.PrepareExceptionHijack(byte[] context, TargetPointer vmT
+                 TargetPointer espOSRecord = threadData.OSExceptionRecord;
+                 if (espOSContext < sp)
+                 {
+-                    _target.WriteBuffer(espOSContext.Value, ctx.GetBytes());
++                    _target.WriteBuffer(espOSContext.Value, ctx.GetBytes().ToArray());
+                     espContext = espOSContext;
+ 
+                     // We should have an EXCEPTION_RECORD if we're hijacked at an exception.
+@@ -308,7 +308,7 @@ TargetPointer IDebugger.PrepareExceptionHijack(byte[] context, TargetPointer vmT
+         {
+             Debug.Assert(espRecord == TargetPointer.Null);
+ 
+-            espContext = StackPusher.Push(_target, ref sp, ctx.GetBytes(), align: true);
++            espContext = StackPusher.Push(_target, ref sp, ctx.GetBytes().ToArray(), align: true);
+ 
+             // If the caller didn't pass an exception record, we're not hijacking at an
+             // exception and pass null for the record argument.
+@@ -332,7 +332,7 @@ TargetPointer IDebugger.PrepareExceptionHijack(byte[] context, TargetPointer vmT
+         ctx.StackPointer = sp;
+         ctx.InstructionPointer = new TargetCodePointer(pfnHijackFunction.Value);
+ 
+-        ctx.GetBytes().AsSpan().CopyTo(context);
++        ctx.GetBytes().CopyTo(context);
+ 
+         return espContext;
+     }
+diff --git a/src/native/managed/cdac/Microsoft.Diagnostics.DataContractReader.Contracts/Contracts/StackWalk/Context/ContextHolder.cs b/src/native/managed/cdac/Microsoft.Diagnostics.DataContractReader.Contracts/Contracts/StackWalk/Context/ContextHolder.cs
+index 01457bab25b56a..95715e63db5483 100644
+--- a/src/native/managed/cdac/Microsoft.Diagnostics.DataContractReader.Contracts/Contracts/StackWalk/Context/ContextHolder.cs
++++ b/src/native/managed/cdac/Microsoft.Diagnostics.DataContractReader.Contracts/Contracts/StackWalk/Context/ContextHolder.cs
+@@ -43,12 +43,7 @@ public unsafe void FillFromBuffer(Span<byte> buffer)
+             buffer.CopyTo(byteSpan);
+         }
+     }
+-    public unsafe byte[] GetBytes()
+-    {
+-        Span<T> structSpan = MemoryMarshal.CreateSpan(ref Context, 1);
+-        Span<byte> byteSpan = MemoryMarshal.AsBytes(structSpan);
+-        return byteSpan.ToArray();
+-    }
++    public ReadOnlySpan<byte> GetBytes() => MemoryMarshal.AsBytes(MemoryMarshal.CreateReadOnlySpan(ref Context, 1));
+     public IPlatformAgnosticContext Clone() => new ContextHolder<T>() { Context = Context };
+     public void Clear() => Context = default;
+     public void Unwind(Target target) => Context.Unwind(target);
+diff --git a/src/native/managed/cdac/Microsoft.Diagnostics.DataContractReader.Contracts/Contracts/StackWalk/Context/IPlatformAgnosticContext.cs b/src/native/managed/cdac/Microsoft.Diagnostics.DataContractReader.Contracts/Contracts/StackWalk/Context/IPlatformAgnosticContext.cs
+index 25158889d14598..01452a85f1417a 100644
+--- a/src/native/managed/cdac/Microsoft.Diagnostics.DataContractReader.Contracts/Contracts/StackWalk/Context/IPlatformAgnosticContext.cs
++++ b/src/native/managed/cdac/Microsoft.Diagnostics.DataContractReader.Contracts/Contracts/StackWalk/Context/IPlatformAgnosticContext.cs
+@@ -23,7 +23,7 @@ public interface IPlatformAgnosticContext
+     public abstract void Clear();
+     public abstract void ReadFromAddress(Target target, TargetPointer address);
+     public abstract void FillFromBuffer(Span<byte> buffer);
+-    public abstract byte[] GetBytes();
++    public abstract ReadOnlySpan<byte> GetBytes();
+     public abstract IPlatformAgnosticContext Clone();
+     public abstract bool TrySetRegister(string fieldName, TargetNUInt value);
+     public abstract bool TryReadRegister(string fieldName, out TargetNUInt value);
+diff --git a/src/native/managed/cdac/Microsoft.Diagnostics.DataContractReader.Contracts/Contracts/StackWalk/StackWalk_1.ExceptionHandling.cs b/src/native/managed/cdac/Microsoft.Diagnostics.DataContractReader.Contracts/Contracts/StackWalk/StackWalk_1.ExceptionHandling.cs
+index 7b501b3968ec3e..7aa1544a2dc102 100644
+--- a/src/native/managed/cdac/Microsoft.Diagnostics.DataContractReader.Contracts/Contracts/StackWalk/StackWalk_1.ExceptionHandling.cs
++++ b/src/native/managed/cdac/Microsoft.Diagnostics.DataContractReader.Contracts/Contracts/StackWalk/StackWalk_1.ExceptionHandling.cs
+@@ -109,7 +109,7 @@ private bool TryGetFuncletParentInfo(StackDataFrameHandle funclet, out TargetPoi
+ 
+         // The funclet frame we are searching for in the fresh walk
+         TargetPointer targetSP = funclet.Context.StackPointer;
+-        byte[] seed = funclet.Context.GetBytes();
++        byte[] seed = funclet.Context.GetBytes().ToArray();
+ 
+         bool foundTarget = false;
+         TargetPointer skipTo = TargetPointer.Null;
+diff --git a/src/native/managed/cdac/Microsoft.Diagnostics.DataContractReader.Contracts/Contracts/StackWalk/StackWalk_1.cs b/src/native/managed/cdac/Microsoft.Diagnostics.DataContractReader.Contracts/Contracts/StackWalk/StackWalk_1.cs
+index 90b28f22c86f48..9bddb20c77a8ba 100644
+--- a/src/native/managed/cdac/Microsoft.Diagnostics.DataContractReader.Contracts/Contracts/StackWalk/StackWalk_1.cs
++++ b/src/native/managed/cdac/Microsoft.Diagnostics.DataContractReader.Contracts/Contracts/StackWalk/StackWalk_1.cs
+@@ -1072,7 +1072,7 @@ private bool CheckForSkippedFrames(StackWalkData handle)
+         return handle.FrameIter.CurrentFrameAddress.Value < parentContext.StackPointer.Value;
+     }
+ 
+-    byte[] IStackWalk.GetRawContext(IStackDataFrameHandle stackDataFrameHandle)
++    ReadOnlySpan<byte> IStackWalk.GetRawContext(IStackDataFrameHandle stackDataFrameHandle)
+     {
+         StackDataFrameHandle handle = AssertCorrectHandle(stackDataFrameHandle);
+         return handle.Context.GetBytes();
+@@ -1414,7 +1414,7 @@ private byte[] GetContextFromFrames(ThreadData threadData)
+             {
+                 context.Clear();
+                 _frameHelpers.UpdateContextFromFrame(iterator.CurrentFrame, context);
+-                return context.GetBytes();
++                return context.GetBytes().ToArray();
+             }
+ 
+             // For other frames, look for the first (deepest) frame that yields a context
+@@ -1425,7 +1425,7 @@ private byte[] GetContextFromFrames(ThreadData threadData)
+             if (context.StackPointer.Value != 0 && context.InstructionPointer.Value != 0)
+             {
+                 context.RawContextFlags = context.FullContextFlags;
+-                return context.GetBytes();
++                return context.GetBytes().ToArray();
+             }
+ 
+             iterator.Next();
+@@ -1433,7 +1433,7 @@ private byte[] GetContextFromFrames(ThreadData threadData)
+ 
+         // The thread is not running managed code: return a zeroed context.
+         context.Clear();
+-        return context.GetBytes();
++        return context.GetBytes().ToArray();
+     }
+ 
+     TargetPointer IStackWalk.GetRedirectedContextPointer(ThreadData threadData)
+diff --git a/src/native/managed/cdac/Microsoft.Diagnostics.DataContractReader.Legacy/ClrDataFrame.cs b/src/native/managed/cdac/Microsoft.Diagnostics.DataContractReader.Legacy/ClrDataFrame.cs
+index 3053371d06df1f..64a99e1a203618 100644
+--- a/src/native/managed/cdac/Microsoft.Diagnostics.DataContractReader.Legacy/ClrDataFrame.cs
++++ b/src/native/managed/cdac/Microsoft.Diagnostics.DataContractReader.Legacy/ClrDataFrame.cs
+@@ -55,7 +55,7 @@ int IXCLRDataFrame.GetContext(
+         try
+         {
+             IStackWalk stackWalk = _target.Contracts.StackWalk;
+-            byte[] context = stackWalk.GetRawContext(_dataFrame);
++            ReadOnlySpan<byte> context = stackWalk.GetRawContext(_dataFrame);
+ 
+             // TODO(https://github.com/dotnet/runtime/issues/125791):
+             // Use contextFlags to compute the required size via ContextSizeForFlags
+@@ -70,7 +70,7 @@ int IXCLRDataFrame.GetContext(
+                 throw new ArgumentException();
+ 
+             if (contextBufSize > 0 && context.Length > 0)
+-                Array.Copy(context, 0, contextBuf, 0, context.Length);
++                context.CopyTo(contextBuf);
+         }
+         catch (System.Exception ex)
+         {
+@@ -490,7 +490,7 @@ private ClrDataValue CreateValueFromDebugInfo(
+         IDebugInfo debugInfo = _target.Contracts.DebugInfo;
+ 
+         TargetCodePointer codePointer = stackWalk.GetInstructionPointer(_dataFrame);
+-        byte[] context = stackWalk.GetRawContext(_dataFrame);
++        byte[] context = stackWalk.GetRawContext(_dataFrame).ToArray();
+         IEnumerable<DebugVarInfo> varInfos = debugInfo.GetMethodVarInfo(codePointer, out uint codeOffset);
+         NativeVarLocation[] locations = FindAndResolveVarLocation(varInfos, codeOffset, varInfoSlot, context, _target);
+ 
+diff --git a/src/native/managed/cdac/Microsoft.Diagnostics.DataContractReader.Legacy/ClrDataStackWalk.cs b/src/native/managed/cdac/Microsoft.Diagnostics.DataContractReader.Legacy/ClrDataStackWalk.cs
+index 3787fc846161b5..dbd94585e3d357 100644
+--- a/src/native/managed/cdac/Microsoft.Diagnostics.DataContractReader.Legacy/ClrDataStackWalk.cs
++++ b/src/native/managed/cdac/Microsoft.Diagnostics.DataContractReader.Legacy/ClrDataStackWalk.cs
+@@ -91,7 +91,7 @@ int IXCLRDataStackWalk.GetContext(uint contextFlags, uint contextBufSize, uint*
+         {
+             IStackWalk sw = _target.Contracts.StackWalk;
+             IStackDataFrameHandle dataFrame = _dataFrames.Current;
+-            byte[] context = sw.GetRawContext(dataFrame);
++            ReadOnlySpan<byte> context = sw.GetRawContext(dataFrame);
+             if (context.Length > contextBufSize)
+                 hr = HResults.E_INVALIDARG;
+ 
+diff --git a/src/native/managed/cdac/Microsoft.Diagnostics.DataContractReader.Legacy/Dbi/DacDbiImpl.cs b/src/native/managed/cdac/Microsoft.Diagnostics.DataContractReader.Legacy/Dbi/DacDbiImpl.cs
+index 3d82db2b25e601..16cc40a7486b6f 100644
+--- a/src/native/managed/cdac/Microsoft.Diagnostics.DataContractReader.Legacy/Dbi/DacDbiImpl.cs
++++ b/src/native/managed/cdac/Microsoft.Diagnostics.DataContractReader.Legacy/Dbi/DacDbiImpl.cs
+@@ -2203,7 +2203,7 @@ public int GetStackWalkCurrentFrameInfo(nuint pSFIHandle, nint pFrameData, Frame
+     private byte[] GetCurrentContextBytes(IStackDataFrameHandle handle)
+     {
+         IStackWalk sw = _target.Contracts.StackWalk;
+-        byte[] context = sw.GetRawContext(handle);
++        byte[] context = sw.GetRawContext(handle).ToArray();
+ 
+         // See https://github.com/dotnet/runtime/blob/ad50b412069ee7f274c585d191df797ac5548525/src/coreclr/debug/daccess/dacdbiimplstackwalk.cpp#L184
+         RuntimeInfoArchitecture arch = _target.Contracts.RuntimeInfo.GetTargetArchitecture();
+@@ -2212,7 +2212,7 @@ private byte[] GetCurrentContextBytes(IStackDataFrameHandle handle)
+             IPlatformAgnosticContext stripped = IPlatformAgnosticContext.GetContextForPlatform(_target);
+             stripped.FillFromBuffer(context);
+             stripped.RawContextFlags &= ~0x40u;
+-            context = stripped.GetBytes();
++            context = stripped.GetBytes().ToArray();
+         }
+         return context;
+     }
+diff --git a/src/native/managed/cdac/tests/DumpTests/DacDbi/DacDbiStackWalkDumpTests.cs b/src/native/managed/cdac/tests/DumpTests/DacDbi/DacDbiStackWalkDumpTests.cs
+index bec70f3d943783..0401fc347e5443 100644
+--- a/src/native/managed/cdac/tests/DumpTests/DacDbi/DacDbiStackWalkDumpTests.cs
++++ b/src/native/managed/cdac/tests/DumpTests/DacDbi/DacDbiStackWalkDumpTests.cs
+@@ -118,7 +118,7 @@ public unsafe void IsLeafFrame_FalseForNonLeafContext(TestConfiguration config)
+ 
+         // Find a frame whose SP+IP differs from the leaf context
+         byte[]? nonLeafContext = DumpTestStackWalker.LegacyVisibleFrames(sw, crashingThread)
+-            .Select(h => sw.GetRawContext(h))
++            .Select(h => sw.GetRawContext(h).ToArray())
+             .FirstOrDefault(ctx =>
+             {
+                 IPlatformAgnosticContext frameCtx = IPlatformAgnosticContext.GetContextForPlatform(Target);
+diff --git a/src/native/managed/cdac/tests/DumpTests/IXCLRDataFrameDumpTests.cs b/src/native/managed/cdac/tests/DumpTests/IXCLRDataFrameDumpTests.cs
+index 8fae2f45d415c3..5291b995fd2fed 100644
+--- a/src/native/managed/cdac/tests/DumpTests/IXCLRDataFrameDumpTests.cs
++++ b/src/native/managed/cdac/tests/DumpTests/IXCLRDataFrameDumpTests.cs
+@@ -52,7 +52,7 @@ public void GetContext_ContextSizeMatchesRawContext(TestConfiguration config)
+ 
+         AssertHResult(HResults.S_OK, hr);
+ 
+-        byte[] rawContext = Target.Contracts.StackWalk.GetRawContext(dataFrame);
++        ReadOnlySpan<byte> rawContext = Target.Contracts.StackWalk.GetRawContext(dataFrame);
+         Assert.Equal((uint)rawContext.Length, contextSize);
+     }
+ 
+@@ -65,14 +65,14 @@ public void GetContext_ExactSizeBuffer_CopiesAllBytes(TestConfiguration config)
+         IStackDataFrameHandle dataFrame = GetFirstManagedFrame();
+         IXCLRDataFrame frame = CreateFrame(dataFrame);
+ 
+-        byte[] rawContext = Target.Contracts.StackWalk.GetRawContext(dataFrame);
++        ReadOnlySpan<byte> rawContext = Target.Contracts.StackWalk.GetRawContext(dataFrame);
+         byte[] contextBuf = new byte[rawContext.Length];
+         uint contextSize;
+         int hr = frame.GetContext(0, (uint)contextBuf.Length, &contextSize, contextBuf);
+ 
+         AssertHResult(HResults.S_OK, hr);
+         Assert.Equal((uint)rawContext.Length, contextSize);
+-        Assert.True(contextBuf.SequenceEqual(rawContext), "Context bytes should match raw context exactly");
++        Assert.True(contextBuf.AsSpan().SequenceEqual(rawContext), "Context bytes should match raw context exactly");
+     }
+ 
+     [ConditionalTheory]
+@@ -84,7 +84,7 @@ public void GetContext_BufferTooSmall_ReturnsInvalidArg_ButSetsContextSize(TestC
+         IStackDataFrameHandle dataFrame = GetFirstManagedFrame();
+         IXCLRDataFrame frame = CreateFrame(dataFrame);
+ 
+-        byte[] rawContext = Target.Contracts.StackWalk.GetRawContext(dataFrame);
++        ReadOnlySpan<byte> rawContext = Target.Contracts.StackWalk.GetRawContext(dataFrame);
+         Assert.True(rawContext.Length > 0, "Raw context should not be empty for this test.");
+ 
+         byte[] tinyBuf = new byte[rawContext.Length - 1];
+@@ -104,7 +104,7 @@ public void GetContext_OversizedBuffer_SucceedsWithoutCorruptingExtra(TestConfig
+         IStackDataFrameHandle dataFrame = GetFirstManagedFrame();
+         IXCLRDataFrame frame = CreateFrame(dataFrame);
+ 
+-        byte[] rawContext = Target.Contracts.StackWalk.GetRawContext(dataFrame);
++        ReadOnlySpan<byte> rawContext = Target.Contracts.StackWalk.GetRawContext(dataFrame);
+         int oversized = rawContext.Length + 128;
+         byte[] contextBuf = new byte[oversized];
+         // Fill extra region with a sentinel to verify it's untouched.
+diff --git a/src/native/managed/cdac/tests/DumpTests/StackWalkDumpTests.cs b/src/native/managed/cdac/tests/DumpTests/StackWalkDumpTests.cs
+index 499e7c7a6680da..fddf33ebde289a 100644
+--- a/src/native/managed/cdac/tests/DumpTests/StackWalkDumpTests.cs
++++ b/src/native/managed/cdac/tests/DumpTests/StackWalkDumpTests.cs
+@@ -98,8 +98,7 @@ public void StackWalk_FramesHaveRawContext(TestConfiguration config)
+         IStackDataFrameHandle? firstFrame = frames.FirstOrDefault();
+         Assert.NotNull(firstFrame);
+ 
+-        byte[] context = stackWalk.GetRawContext(firstFrame);
+-        Assert.NotNull(context);
++        ReadOnlySpan<byte> context = stackWalk.GetRawContext(firstFrame);
+         Assert.True(context.Length > 0, "Expected non-empty raw context for stack frame");
+     }
+ 
+@@ -115,7 +114,7 @@ public void StackWalk_FrameAccessorsMatchContext(TestConfiguration config)
+         IStackDataFrameHandle frame = DumpTestStackWalker.LegacyVisibleFrames(stackWalk, crashingThread)
+             .First(frame => stackWalk.GetMethodDescPtr(frame) != TargetPointer.Null);
+         IPlatformAgnosticContext context = IPlatformAgnosticContext.GetContextForPlatform(Target);
+-        context.FillFromBuffer(stackWalk.GetRawContext(frame));
++        context.FillFromBuffer(stackWalk.GetRawContext(frame).ToArray());
+ 
+         Assert.Equal(context.StackPointer, stackWalk.GetStackPointer(frame));
+         Assert.Equal(context.FramePointer, stackWalk.GetContextFramePointer(frame));
+diff --git a/src/native/managed/cdac/tests/UnitTests/DacDbiImplTests.cs b/src/native/managed/cdac/tests/UnitTests/DacDbiImplTests.cs
+index 45e1f073569f9d..4e07badf7d1e82 100644
+--- a/src/native/managed/cdac/tests/UnitTests/DacDbiImplTests.cs
++++ b/src/native/managed/cdac/tests/UnitTests/DacDbiImplTests.cs
+@@ -994,7 +994,7 @@ public void CheckContext_WithControlFlag_ValidatesSpRange(MockTarget.Architectur
+         IPlatformAgnosticContext ctx = IPlatformAgnosticContext.GetContextForPlatform(target);
+         ctx.RawContextFlags = ctx.ContextControlFlags;
+         ctx.StackPointer = new TargetPointer(sp);
+-        byte[] bytes = ctx.GetBytes();
++        byte[] bytes = ctx.GetBytes().ToArray();
+ 
+         fixed (byte* pCtx = bytes)
+         {
+@@ -1021,7 +1021,7 @@ public void CheckContext_NoControlFlag_SkipsSpCheck(MockTarget.Architecture arch
+         IPlatformAgnosticContext ctx = IPlatformAgnosticContext.GetContextForPlatform(target);
+         ctx.RawContextFlags = 0;
+         ctx.StackPointer = new TargetPointer(0x2000);
+-        byte[] bytes = ctx.GetBytes();
++        byte[] bytes = ctx.GetBytes().ToArray();
+ 
+         fixed (byte* pCtx = bytes)
+         {
+@@ -2143,4 +2143,5 @@ public void HasReadWriteMetadata_ReturnsMetadataAvailability(MockTarget.Architec
+         Assert.Equal(System.HResults.S_OK, hr);
+         Assert.Equal(Interop.BOOL.TRUE, result);
+     }
++
+ }
+diff --git a/src/native/managed/cdac/tests/UnitTests/DebuggerTests.cs b/src/native/managed/cdac/tests/UnitTests/DebuggerTests.cs
+index a94afa3d36a864..49b0185d1dc54d 100644
+--- a/src/native/managed/cdac/tests/UnitTests/DebuggerTests.cs
++++ b/src/native/managed/cdac/tests/UnitTests/DebuggerTests.cs
+@@ -818,7 +818,7 @@ public void PrepareExceptionHijack_EditsContextAndStack(MockTarget.Architecture
+         uint contextSize = seed.Size;
+         seed.StackPointer = new TargetPointer(originalSp);
+         seed.InstructionPointer = new TargetCodePointer(OriginalIp);
+-        byte[] contextBuffer = seed.GetBytes();
++        byte[] contextBuffer = seed.GetBytes().ToArray();
+ 
+         int recordSize = ExceptionRecordSize(ptrSize);
+         byte[] recordBytes = new byte[recordSize];
+diff --git a/src/native/managed/cdac/tests/UnitTests/PlatformContextTests.cs b/src/native/managed/cdac/tests/UnitTests/PlatformContextTests.cs
+index 3f0a8dffc447bb..ca6f02abc6f156 100644
+--- a/src/native/managed/cdac/tests/UnitTests/PlatformContextTests.cs
++++ b/src/native/managed/cdac/tests/UnitTests/PlatformContextTests.cs
+@@ -3,6 +3,7 @@
+ 
+ using System;
+ using System.Collections.Generic;
++using Microsoft.Diagnostics.DataContractReader.Contracts;
+ using Microsoft.Diagnostics.DataContractReader.Contracts.StackWalkHelpers;
+ using Xunit;
+ 
+@@ -217,10 +218,10 @@ public static IEnumerable<object[]> EmulatedSingleStepContexts()
+     [MemberData(nameof(EmulatedSingleStepContexts))]
+     public void UnsetSingleStepFlag_IsNoOp_OnEmulatedSingleStepArches(IPlatformAgnosticContext ctx)
+     {
+-        byte[] before = ctx.GetBytes();
++        byte[] before = ctx.GetBytes().ToArray();
+ 
+         ctx.UnsetSingleStepFlag();
+ 
+-        Assert.Equal(before, ctx.GetBytes());
++        Assert.Equal(before, ctx.GetBytes().ToArray());
+     }
+ }
+diff --git a/src/native/managed/cdac/tests/UnitTests/StackWalkTests.cs b/src/native/managed/cdac/tests/UnitTests/StackWalkTests.cs
+index ab228b05afd3f1..3899368fbc8f96 100644
+--- a/src/native/managed/cdac/tests/UnitTests/StackWalkTests.cs
++++ b/src/native/managed/cdac/tests/UnitTests/StackWalkTests.cs
+@@ -2307,7 +2307,7 @@ public void CreateStackWalk_WasmInterpretedPInvoke_WalksInterpretedChainOnce(boo
+         if (seedFromNativeContext)
+         {
+             ContextHolder<WasmContext> nativeContext = new() { InstructionPointer = new TargetCodePointer(0x0009_9000) };
+-            walk = stackWalk.CreateStackWalk(threadData, nativeContext.GetBytes());
++            walk = stackWalk.CreateStackWalk(threadData, nativeContext.GetBytes().ToArray());
+         }
+         else
+         {

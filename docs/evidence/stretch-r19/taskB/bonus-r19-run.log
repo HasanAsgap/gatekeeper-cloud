@@ -1,0 +1,23 @@
+Bonus ronde 19 — kontrol requests#6667 vs model reviewer Gemini yang LEBIH KUAT
+Tanggal: 7 Des 2026 (~05:30 WIB). Metode: prompt beku yang sama seperti
+ronde 8/9/10 (`docs/evidence/stretch-r9/taskB/bonus-6667-prompt.txt`,
+6.148 byte) lewat helper konektor terdaftar
+(`~/workspace/custom-connectors/custom.gemini/bin/gemini.py generate`).
+Satu kali percobaan per model, sesuai tugas ronde 19.
+
+- `gemini-2.5-pro` → HTTP **404** Not Found (model tidak dilayani untuk
+  key ini; sama seperti ronde 8, 9, 10).
+- `gemini-3.1-pro-preview` → HTTP **429** Too Many Requests (kuota
+  preview habis; sama seperti ronde 8, 9, 10).
+- HARD STOP setelah 429: tidak ada lagi pemanggilan Gemini ronde ini.
+  `gemini-pro-latest` **TIDAK DICOBA**.
+- Key hidup: panggilan `models` sebelum probe berhasil (daftar model
+  tampil); 404/429 membuktikan autentikasi lolos — key mati akan 401.
+
+Raw output: `gemini-2.5-pro-6667-r19.txt` (+ `.err`),
+`gemini-3.1-pro-preview-6667-r19.txt` (+ `.err`) di direktori ini.
+Isi API key TIDAK PERNAH ditampilkan/dicetak di mana pun.
+
+Status: TIDAK TERSELESAIKAN — tidak ada model kuat yang menjalankan
+review #6667 ronde 19. Cacat [HIGH] ronde 14 (0/35 → kini 0/48
+real-world AI Lift) tetap TERBUKA.

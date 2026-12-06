@@ -1,0 +1,99 @@
+{
+  "run_id": "9e0c288ecb10",
+  "title": "microsoft/TypeScript#64461: Report cyclic structures and truncation during declaration emit",
+  "source": "pasted",
+  "verdict": "escalate",
+  "risk_score": 55,
+  "reasons": [
+    "diff_too_large: 1149 changed lines (+45)",
+    "non_trivial_code_change: unverified change in tsc/internal/checker/nodebuilderimpl.go, tsc/testdata/baselines/reference/compiler/arrayFakeFlatNoCrashInferenceDeclarations.types, tsc/testdata/baselines/reference/compiler/classExpressionInClassStaticDeclarations.js, tsc/testdata/baselines/reference/compiler/declFileTypeofFunction.js, tsc/testdata/baselines/reference/compiler/declarationEmitInferredTypeAlias4.js (not in trivial allowlist) (+10)"
+  ],
+  "signals": [
+    "diff_too_large",
+    "non_trivial_code_change"
+  ],
+  "trace": [
+    {
+      "agent": "orchestrator",
+      "event": "run_started",
+      "detail": "source=pasted mode=deterministic title='microsoft/TypeScript#64461: Report cyclic structures and truncation during declaration emit'"
+    },
+    {
+      "agent": "policy_gate",
+      "event": "gate_check",
+      "detail": "risk_assessor:read_file -> allowed"
+    },
+    {
+      "agent": "risk_assessor",
+      "event": "diff_parsed",
+      "detail": "31 files, 1149 changed lines, kinds=['code_change', 'docs']"
+    },
+    {
+      "agent": "risk_assessor",
+      "event": "diff_too_large",
+      "detail": "1149 lines"
+    },
+    {
+      "agent": "risk_assessor",
+      "event": "non_trivial_code_change",
+      "detail": "fail-closed classifier: tsc/internal/checker/nodebuilderimpl.go, tsc/testdata/baselines/reference/compiler/arrayFakeFlatNoCrashInferenceDeclarations.types, tsc/testdata/baselines/reference/compiler/classExpressionInClassStaticDeclarations.js, tsc/testdata/baselines/reference/compiler/declFileTypeofFunction.js, tsc/testdata/baselines/reference/compiler/declarationEmitInferredTypeAlias4.js"
+    },
+    {
+      "agent": "orchestrator",
+      "event": "verdict",
+      "detail": "deterministic: escalate risk=55 reasons=2"
+    },
+    {
+      "agent": "test_runner",
+      "event": "skipped",
+      "detail": "no fixture test command; PR code is never executed"
+    },
+    {
+      "agent": "policy_gate",
+      "event": "gate_check",
+      "detail": "escalation_writer:write_comment -> allowed"
+    },
+    {
+      "agent": "escalation_writer",
+      "event": "pack_ready",
+      "detail": "1560 chars of evidence"
+    },
+    {
+      "agent": "orchestrator",
+      "event": "summarised",
+      "detail": "mode=LLM: deterministic stub"
+    }
+  ],
+  "gate_checks": [
+    {
+      "agent": "risk_assessor",
+      "action": "read_file",
+      "allowed": true,
+      "veto": false,
+      "reason": "allowed"
+    },
+    {
+      "agent": "escalation_writer",
+      "action": "write_comment",
+      "allowed": true,
+      "veto": false,
+      "reason": "allowed"
+    }
+  ],
+  "classification": [
+    "code_change",
+    "docs"
+  ],
+  "llm_review": null,
+  "summary": "[deterministic stub \u2014 not an LLM] PR 'microsoft/TypeScript#64461: Report cyclic structures and truncation during declaration emit' needs a human decision (risk 55/100). Evidence: diff_too_large: 1149 changed lines (+45); non_trivial_code_change: unverified change in tsc/internal/checker/nodebuilderimpl.go, tsc/testdata/baselines/reference/compiler/arrayFakeFlatNoCrashInferenceDeclarations.types, tsc/testdata/baselines/reference/compiler/classExpressionInClassStaticDeclarations.js, tsc/testdata/baselines/reference/compiler/declFileTypeofFunction.js, tsc/testdata/baselines/reference/compiler/declarationEmitInferredTypeAlias4.js (not in trivial allowlist) (+10).",
+  "summary_mode": "LLM: deterministic stub",
+  "escalation_pack": "ESCALATION PACK \u2014 microsoft/TypeScript#64461: Report cyclic structures and truncation during declaration emit\nVerdict: ESCALATE (risk score 55/100)\n\nWhy this PR was stopped:\n  - diff_too_large: 1149 changed lines (+45)\n  - non_trivial_code_change: unverified change in tsc/internal/checker/nodebuilderimpl.go, tsc/testdata/baselines/reference/compiler/arrayFakeFlatNoCrashInferenceDeclarations.types, tsc/testdata/baselines/reference/compiler/classExpressionInClassStaticDeclarations.js, tsc/testdata/baselines/reference/compiler/declFileTypeofFunction.js, tsc/testdata/baselines/reference/compiler/declarationEmitInferredTypeAlias4.js (not in trivial allowlist) (+10)\n\nEvidence (reproducible signals):\n  - [diff_too_large] 1149 changed lines\n  - [non_trivial_code_change] unverified change in tsc/internal/checker/nodebuilderimpl.go, tsc/testdata/baselines/reference/compiler/arrayFakeFlatNoCrashInferenceDeclarations.types, tsc/testdata/baselines/reference/compiler/classExpressionInClassStaticDeclarations.js, tsc/testdata/baselines/reference/compiler/declFileTypeofFunction.js, tsc/testdata/baselines/reference/compiler/declarationEmitInferredTypeAlias4.js (not in trivial allowlist)\n\nWhat Gatekeeper did NOT do:\n  - did not merge, deploy, delete, or force-push anything\n  - did not execute any untrusted PR code\n  - did not auto-fix (stopped by policy / fail-closed allowlist)\n\nNext step for the human reviewer: inspect the flagged lines above, then merge, request changes, or close the PR. This pack is the full record \u2014 nothing else is needed to decide.",
+  "fix_suggestion": "",
+  "patch": "",
+  "patch_validation": {},
+  "test_passed": null,
+  "ci_status": null,
+  "pr_meta": null,
+  "cancelled": false,
+  "duration_ms": 1630
+}

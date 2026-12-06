@@ -1,0 +1,132 @@
+diff --git a/activerecord/lib/active_record/querying.rb b/activerecord/lib/active_record/querying.rb
+index 494658bf90720..5bee118388ff1 100644
+--- a/activerecord/lib/active_record/querying.rb
++++ b/activerecord/lib/active_record/querying.rb
+@@ -70,7 +70,7 @@ def find_by_sql(sql, binds = [], preparable: nil, allow_retry: false, &block)
+     # Same as #find_by_sql but perform the query asynchronously and returns an ActiveRecord::Promise.
+     def async_find_by_sql(sql, binds = [], preparable: nil, allow_retry: false, &block)
+       with_connection do |c|
+-        _query_by_sql(c, sql, binds, preparable: preparable, allow_retry: allow_retry, async: true)
++        _async_select_all(c, _sql_for_find(sql), "#{name} Load", binds, preparable: preparable, allow_retry: allow_retry)
+       end.then do |result|
+         _load_from_sql(result, &block)
+       end
+@@ -80,6 +80,11 @@ def _query_by_sql(connection, sql, binds = [], preparable: nil, async: false, al
+       connection.select_all(_sql_for_find(sql), "#{name} Load", binds, preparable: preparable, async: async, allow_retry: allow_retry)
+     end
+ 
++    def _async_select_all(connection, arel, name, binds = [], **kwargs) # :nodoc:
++      async = !connection.current_transaction.joinable?
++      FutureResult.wrap(connection.select_all(arel, name, binds, async: async, **kwargs))
++    end
++
+     def _load_from_sql(result_set, &block) # :nodoc:
+       return [] if result_set.empty?
+ 
+@@ -127,7 +132,9 @@ def count_by_sql(sql)
+     # Same as #count_by_sql but perform the query asynchronously and returns an ActiveRecord::Promise.
+     def async_count_by_sql(sql)
+       with_connection do |c|
+-        c.select_value(_sql_for_find(sql), "#{name} Count", async: true).then(&:to_i)
++        _async_select_all(c, _sql_for_find(sql), "#{name} Count").then do |result|
++          result.rows.first&.first.to_i
++        end
+       end
+     end
+ 
+diff --git a/activerecord/lib/active_record/relation/calculations.rb b/activerecord/lib/active_record/relation/calculations.rb
+index fd0dd0784fe35..f125444d31b34 100644
+--- a/activerecord/lib/active_record/relation/calculations.rb
++++ b/activerecord/lib/active_record/relation/calculations.rb
+@@ -327,7 +327,11 @@ def pluck(*column_names)
+             ActiveRecord::Result.empty(async: @async)
+           else
+             model.with_connection do |c|
+-              c.select_all(relation.arel, "#{model.name} Pluck", async: @async)
++              if @async
++                model._async_select_all(c, relation.arel, "#{model.name} Pluck")
++              else
++                c.select_all(relation.arel, "#{model.name} Pluck")
++              end
+             end
+           end
+         end
+@@ -485,7 +489,11 @@ def execute_simple_calculation(operation, column_name, distinct) # :nodoc:
+         else
+           skip_query_cache_if_necessary do
+             model.with_connection do |c|
+-              c.select_all(query_builder, "#{model.name} #{operation.capitalize}", async: @async)
++              if @async
++                model._async_select_all(c, query_builder, "#{model.name} #{operation.capitalize}")
++              else
++                c.select_all(query_builder, "#{model.name} #{operation.capitalize}")
++              end
+             end
+           end
+         end
+@@ -551,7 +559,11 @@ def execute_grouped_calculation(operation, column_name, distinct) # :nodoc:
+           relation.select_values = select_values
+ 
+           result = skip_query_cache_if_necessary do
+-            connection.select_all(relation.arel, "#{model.name} #{operation.capitalize}", async: @async)
++            if @async
++              model._async_select_all(connection, relation.arel, "#{model.name} #{operation.capitalize}")
++            else
++              connection.select_all(relation.arel, "#{model.name} #{operation.capitalize}")
++            end
+           end
+ 
+           result.then do |calculated_data|
+diff --git a/activerecord/test/cases/relation/load_async_test.rb b/activerecord/test/cases/relation/load_async_test.rb
+index 111c7e770bfa7..3c04939a536d6 100644
+--- a/activerecord/test/cases/relation/load_async_test.rb
++++ b/activerecord/test/cases/relation/load_async_test.rb
+@@ -493,6 +493,48 @@ def test_load_async_from_transaction
+         assert_equal ["In Transaction"], posts.map(&:title).uniq
+       end
+ 
++      def test_async_queries_from_transaction_run_synchronously
++        events = []
++        Post.transaction do
++          Post.where(author_id: 1).update_all(title: "In Transaction")
++          scope = Post.where(title: "In Transaction")
++          expected_ids = scope.order(:id).ids
++
++          events = capture_notifications("sql.active_record") do
++            assert_equal expected_ids.size, scope.async_count.value
++            assert_equal expected_ids.sum, scope.async_sum(:id).value
++            assert_equal expected_ids.min, scope.async_minimum(:id).value
++            assert_equal expected_ids.max, scope.async_maximum(:id).value
++            assert_in_delta expected_ids.sum.fdiv(expected_ids.size), scope.async_average(:id).value
++            assert_equal expected_ids.min, scope.order(:id).async_pick(:id).value
++            assert_equal expected_ids, scope.order(:id).async_pluck(:id).value
++            assert_equal expected_ids, scope.order(:id).async_ids.value
++            assert_equal({ 1 => expected_ids.size }, scope.group(:author_id).async_count.value)
++            assert_equal expected_ids.size, Post.async_count_by_sql("SELECT COUNT(*) FROM posts WHERE title = 'In Transaction'").value
++            assert_equal expected_ids, Post.async_find_by_sql("SELECT * FROM posts WHERE title = 'In Transaction' ORDER BY id").value.map(&:id)
++            assert_equal expected_ids.size + 1, scope.async_count.then { |count| count + 1 }.value
++          end
++
++          raise ActiveRecord::Rollback
++        end
++
++        assert_not_empty events
++        assert events.none? { |event| event.payload[:async] }
++      end
++
++      def test_async_queries_outside_application_transaction_remain_async
++        expected_count = Post.where(author_id: 1).count
++
++        events = capture_notifications("sql.active_record") do
++          count = Post.where(author_id: 1).async_count
++          wait_for_async_query
++          assert_equal expected_count, count.value
++        end
++
++        event = events.find { |e| e.payload[:name] == "Post Count" }
++        assert_equal Post.lease_connection.supports_concurrent_connections?, event.payload[:async]
++      end
++
+       def test_eager_loading_query
+         expected_records = Post.where(author_id: 1).eager_load(:comments).to_a
+ 

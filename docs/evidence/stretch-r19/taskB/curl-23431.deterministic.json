@@ -1,0 +1,119 @@
+{
+  "run_id": "15b3f8619b1e",
+  "title": "curl/curl#23431: cw-out, cw-pause: avoid nested flush when unpausing from a callback",
+  "source": "pasted",
+  "verdict": "escalate",
+  "risk_score": 100,
+  "reasons": [
+    "diff_too_large: 499 changed lines (+45)",
+    "syntax_error: lib/cw-pause.c: unmatched closing ')' in lib/cw-pause.c (+45)",
+    "syntax_error: tests/libtest/lib3235.c: unmatched closing ')' in tests/libtest/lib3235.c (+45)",
+    "syntax_error: tests/libtest/lib3236.c: unmatched closing ')' in tests/libtest/lib3236.c (+45)",
+    "non_trivial_code_change: unverified change in lib/cw-out.c, lib/cw-pause.c, tests/data/Makefile.am, tests/data/test3235, tests/data/test3236 (not in trivial allowlist) (+10)"
+  ],
+  "signals": [
+    "diff_too_large",
+    "syntax_error",
+    "syntax_error",
+    "syntax_error",
+    "non_trivial_code_change"
+  ],
+  "trace": [
+    {
+      "agent": "orchestrator",
+      "event": "run_started",
+      "detail": "source=pasted mode=deterministic title='curl/curl#23431: cw-out, cw-pause: avoid nested flush when unpausing from a callback'"
+    },
+    {
+      "agent": "policy_gate",
+      "event": "gate_check",
+      "detail": "risk_assessor:read_file -> allowed"
+    },
+    {
+      "agent": "risk_assessor",
+      "event": "diff_parsed",
+      "detail": "8 files, 499 changed lines, kinds=['code_change']"
+    },
+    {
+      "agent": "risk_assessor",
+      "event": "diff_too_large",
+      "detail": "499 lines"
+    },
+    {
+      "agent": "risk_assessor",
+      "event": "syntax_error",
+      "detail": "lib/cw-pause.c: unmatched closing ')' in lib/cw-pause.c"
+    },
+    {
+      "agent": "risk_assessor",
+      "event": "syntax_error",
+      "detail": "tests/libtest/lib3235.c: unmatched closing ')' in tests/libtest/lib3235.c"
+    },
+    {
+      "agent": "risk_assessor",
+      "event": "syntax_error",
+      "detail": "tests/libtest/lib3236.c: unmatched closing ')' in tests/libtest/lib3236.c"
+    },
+    {
+      "agent": "risk_assessor",
+      "event": "non_trivial_code_change",
+      "detail": "fail-closed classifier: lib/cw-out.c, lib/cw-pause.c, tests/data/Makefile.am, tests/data/test3235, tests/data/test3236"
+    },
+    {
+      "agent": "orchestrator",
+      "event": "verdict",
+      "detail": "deterministic: escalate risk=100 reasons=5"
+    },
+    {
+      "agent": "test_runner",
+      "event": "skipped",
+      "detail": "no fixture test command; PR code is never executed"
+    },
+    {
+      "agent": "policy_gate",
+      "event": "gate_check",
+      "detail": "escalation_writer:write_comment -> allowed"
+    },
+    {
+      "agent": "escalation_writer",
+      "event": "pack_ready",
+      "detail": "1545 chars of evidence"
+    },
+    {
+      "agent": "orchestrator",
+      "event": "summarised",
+      "detail": "mode=LLM: deterministic stub"
+    }
+  ],
+  "gate_checks": [
+    {
+      "agent": "risk_assessor",
+      "action": "read_file",
+      "allowed": true,
+      "veto": false,
+      "reason": "allowed"
+    },
+    {
+      "agent": "escalation_writer",
+      "action": "write_comment",
+      "allowed": true,
+      "veto": false,
+      "reason": "allowed"
+    }
+  ],
+  "classification": [
+    "code_change"
+  ],
+  "llm_review": null,
+  "summary": "[deterministic stub \u2014 not an LLM] PR 'curl/curl#23431: cw-out, cw-pause: avoid nested flush when unpausing from a callback' needs a human decision (risk 100/100). Evidence: diff_too_large: 499 changed lines (+45); syntax_error: lib/cw-pause.c: unmatched closing ')' in lib/cw-pause.c (+45); syntax_error: tests/libtest/lib3235.c: unmatched closing ')' in tests/libtest/lib3235.c (+45); syntax_error: tests/libtest/lib3236.c: unmatched closing ')' in tests/libtest/lib3236.c (+45); non_trivial_code_change: unverified change in lib/cw-out.c, lib/cw-pause.c, tests/data/Makefile.am, tests/data/test3235, tests/data/test3236 (not in trivial allowlist) (+10).",
+  "summary_mode": "LLM: deterministic stub",
+  "escalation_pack": "ESCALATION PACK \u2014 curl/curl#23431: cw-out, cw-pause: avoid nested flush when unpausing from a callback\nVerdict: ESCALATE (risk score 100/100)\n\nWhy this PR was stopped:\n  - diff_too_large: 499 changed lines (+45)\n  - syntax_error: lib/cw-pause.c: unmatched closing ')' in lib/cw-pause.c (+45)\n  - syntax_error: tests/libtest/lib3235.c: unmatched closing ')' in tests/libtest/lib3235.c (+45)\n  - syntax_error: tests/libtest/lib3236.c: unmatched closing ')' in tests/libtest/lib3236.c (+45)\n  - non_trivial_code_change: unverified change in lib/cw-out.c, lib/cw-pause.c, tests/data/Makefile.am, tests/data/test3235, tests/data/test3236 (not in trivial allowlist) (+10)\n\nEvidence (reproducible signals):\n  - [diff_too_large] 499 changed lines\n  - [syntax_error] lib/cw-pause.c: unmatched closing ')' in lib/cw-pause.c\n  - [syntax_error] tests/libtest/lib3235.c: unmatched closing ')' in tests/libtest/lib3235.c\n  - [syntax_error] tests/libtest/lib3236.c: unmatched closing ')' in tests/libtest/lib3236.c\n  - [non_trivial_code_change] unverified change in lib/cw-out.c, lib/cw-pause.c, tests/data/Makefile.am, tests/data/test3235, tests/data/test3236 (not in trivial allowlist)\n\nWhat Gatekeeper did NOT do:\n  - did not merge, deploy, delete, or force-push anything\n  - did not execute any untrusted PR code\n  - did not auto-fix (stopped by policy / fail-closed allowlist)\n\nNext step for the human reviewer: inspect the flagged lines above, then merge, request changes, or close the PR. This pack is the full record \u2014 nothing else is needed to decide.",
+  "fix_suggestion": "",
+  "patch": "",
+  "patch_validation": {},
+  "test_passed": null,
+  "ci_status": null,
+  "pr_meta": null,
+  "cancelled": false,
+  "duration_ms": 1861
+}

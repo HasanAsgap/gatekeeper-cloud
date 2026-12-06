@@ -1,0 +1,39 @@
+ERROR rails/rails#59584 deterministic attempt 1: Remote end closed connection without response
+rails/rails#59584 deterministic: verdict=escalate risk=10 run=daea0cb83a89
+rails/rails#59584 live: verdict=escalate risk=50 run=8d42f657e8ba
+rails/rails#59108 deterministic: verdict=escalate risk=10 run=2660dbddfbee
+ERROR rails/rails#59108 live attempt 1: Remote end closed connection without response
+rails/rails#59108 live: verdict=escalate risk=50 run=cf2008dcd925
+rails/rails#59223 deterministic: verdict=escalate risk=10 run=18d4468896ea
+rails/rails#59223 live: verdict=escalate risk=50 run=87b683f507e5
+php/php-src#25977 deterministic: verdict=escalate risk=85 run=90fbe1786603
+ERROR php/php-src#25977 live attempt 1: Remote end closed connection without response
+php/php-src#25977 live: verdict=escalate risk=100 run=1756d3483229
+curl/curl#23431 deterministic: verdict=escalate risk=100 run=15b3f8619b1e
+curl/curl#23431 live: verdict=escalate risk=100 run=2339eb05e2ce
+rust-lang/rust#164784 deterministic: verdict=escalate risk=10 run=233e81b6a4fc
+rust-lang/rust#164784 live: verdict=escalate risk=50 run=df5e72382308
+microsoft/TypeScript#64043 deterministic: verdict=escalate risk=55 run=d01801732af0
+ERROR microsoft/TypeScript#64043 live attempt 1: Remote end closed connection without response
+ERROR microsoft/TypeScript#64043 live attempt 2: IncompleteRead(2372 bytes read, 4127 more expected)
+ERROR microsoft/TypeScript#64043 live attempt 3: IncompleteRead(2372 bytes read, 4109 more expected)
+FAILED microsoft/TypeScript#64043 live after 3 attempts
+ERROR microsoft/TypeScript#64461 deterministic attempt 1: Remote end closed connection without response
+microsoft/TypeScript#64461 deterministic: verdict=escalate risk=55 run=9e0c288ecb10
+ERROR microsoft/TypeScript#64461 live attempt 1: IncompleteRead(2372 bytes read, 4467 more expected)
+ERROR microsoft/TypeScript#64461 live attempt 2: IncompleteRead(2372 bytes read, 4122 more expected)
+microsoft/TypeScript#64461 live: verdict=escalate risk=95 run=04b299551584
+dotnet/runtime#136879 deterministic: verdict=escalate risk=10 run=c0e5025b258a
+ERROR dotnet/runtime#136879 live attempt 1: IncompleteRead(2372 bytes read, 4218 more expected)
+dotnet/runtime#136879 live: verdict=escalate risk=50 run=569ca298c16d
+dotnet/runtime#136172 deterministic: verdict=escalate risk=10 run=511d0cca72fb
+dotnet/runtime#136172 live: verdict=escalate risk=50 run=9bca6cc435ef
+dotnet/runtime#136934 deterministic: verdict=escalate risk=10 run=aa71adf91a48
+dotnet/runtime#136934 live: verdict=escalate risk=50 run=5af35b87d1fa
+ERROR rust-lang/rust#155171 deterministic attempt 1: IncompleteRead(2372 bytes read, 4750 more expected)
+ERROR rust-lang/rust#155171 deterministic attempt 2: Remote end closed connection without response
+rust-lang/rust#155171 deterministic: verdict=escalate risk=85 run=2df696556ddc
+rust-lang/rust#155171 live: verdict=escalate risk=100 run=85f99beb3d40
+django/django#22340 deterministic: verdict=escalate risk=10 run=2aadc2e4c58c
+django/django#22340 live: verdict=escalate risk=50 run=01a85f9246c5
+OK attempt 1: verdict=escalate risk=95 run=197fa2c0aa07

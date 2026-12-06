@@ -1,0 +1,61 @@
+diff --git a/django/http/request.py b/django/http/request.py
+index 1b7c8f9d61f9..3b4da311b539 100644
+--- a/django/http/request.py
++++ b/django/http/request.py
+@@ -96,12 +96,16 @@ def accepted_types(self):
+         Return a list of MediaType instances, in order of preference (quality).
+         """
+         header_value = self.headers.get("Accept", "*/*")
++        media_types = []
++        for token in header_value.split(","):
++            token = token.strip()
++            try:
++                if token and (media_type := MediaType(token)).quality != 0:
++                    media_types.append(media_type)
++            except ValueError:
++                continue
+         return sorted(
+-            (
+-                media_type
+-                for token in header_value.split(",")
+-                if token.strip() and (media_type := MediaType(token)).quality != 0
+-            ),
++            media_types,
+             key=operator.attrgetter("quality", "specificity"),
+             reverse=True,
+         )
+diff --git a/tests/requests_tests/test_accept_header.py b/tests/requests_tests/test_accept_header.py
+index 2699e7a390cc..8cc339dc10d5 100644
+--- a/tests/requests_tests/test_accept_header.py
++++ b/tests/requests_tests/test_accept_header.py
+@@ -200,6 +200,30 @@ def test_zero_quality(self):
+             ["text/html"],
+         )
+ 
++    def test_unparsable_media_ranges_ignored(self):
++        tests = [
++            # Unknown charset in an RFC 2231 extended parameter.
++            "text/plain; a*=x-no-such-charset''v",
++            # Charsets whose codecs reject the "replace" error handler.
++            "text/plain; a*=idna''v",
++            "text/plain; a*=undefined''v",
++            # RFC 2231 section number exceeding int() digit limits.
++            "text/plain; a*%s=v" % ("9" * 4301),
++        ]
++        for media_range in tests:
++            with self.subTest(media_range=media_range[:40]):
++                request = HttpRequest()
++                request.META["HTTP_ACCEPT"] = f"{media_range}, text/html;q=0.5"
++                self.assertEqual(
++                    [str(accepted_type) for accepted_type in request.accepted_types],
++                    ["text/html; q=0.5"],
++                )
++                self.assertIs(request.accepts("text/plain"), False)
++                self.assertEqual(
++                    request.get_preferred_type(["text/plain", "text/html"]),
++                    "text/html",
++                )
++
+     def test_precedence(self):
+         """
+         Taken from https://datatracker.ietf.org/doc/html/rfc7231#section-5.3.2.
