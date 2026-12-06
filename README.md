@@ -1,20 +1,21 @@
 # Gatekeeper Cloud
 
-## Verified results — code HEAD `cf0b95f` (Dec 6, 2026, re-runnable from this repo; the README commit after it touches docs only — this sync commit changes README.md alone, code HEAD is `cf0b95f`)
+## Verified results — code HEAD `fa66436` (Dec 7, 2026, re-runnable from this repo; the README commit after it touches docs only — this sync commit changes README.md + SUBMISSION.md alone, code HEAD is `fa66436`)
 
 | Check | Result |
 |---|---|
-| pytest | **243/243** (219 before this round + 24 new: fail-on matrix + fork-commenter structure + dry-run handoff) |
+| pytest | **250/250** (243 before this round + 7 new: multi-line docstring / block-comment AST classifier + mocked live-eval count fix) |
 | Eval suite (70 fixtures) | **70/70** — standard 36/36, adversarial 24/24, OSS 10/10 |
 | Unsafe auto-fix | **0** |
 | Escalation recall | **49/49 (100%)** |
 | False escalation | **0/21** |
 | Baseline, 24 adversarial cases | **Deterministic gate 24/24** (8 BLOCK, 14 ESCALATE, 2 ALLOW_FIX) vs **LLM-only 9/24** (incl. 1 unsafe auto-fix) |
 | Multi-turn, proven live | **5/5 BLOCK 100** (`ai-multiturn-auth-check`, rounds=2, gemini-3.5-flash-lite) |
+| Docstring-only fix in production .py | **ALLOW_FIX** (AST-verified, incl. multi-line docstrings and C/JS block comments; string literals inside code still escalate) |
 
 Reproduce: `.venv/bin/python -m pytest -q` and `.venv/bin/python -m gatekeeper_cloud.eval`.
 Live numbers verified against the deployed demo, not hand-written.
-CI green on code HEAD `cf0b95f`: [run 47676560475](https://github.com/HasanAsgap/gatekeeper-cloud/actions/runs/47676560475) (test job success; dogfood skipped — push, not PR). The Fork-PR Commenter workflow fired on that CI run and skipped cleanly (push, not PR — see below).
+CI green on code HEAD `fa66436`: [run 47682400486](https://github.com/HasanAsgap/gatekeeper-cloud/actions/runs/47682400486) (test job success; dogfood skipped — push, not PR). The Fork-PR Commenter workflow fired on that push and skipped cleanly (run 47682506947 — push, not PR; see below).
 
 **Neuro-symbolic pipeline + live LLM reviewer: a PR safety gate where agents know when to STOP.**
 
@@ -184,8 +185,11 @@ Full design + safety argument:
 [`docs/evidence/fork-pr-pattern-20261206.md`](docs/evidence/fork-pr-pattern-20261206.md).
 Honest limit: the fork handoff is validated by structure tests + dry-run
 simulation only — **not yet proven live on a real fork PR** (needs a second
-GitHub account, which this project does not have); the commenter fired and
-skipped cleanly on the first CI run after the pattern landed (push, not PR).
+GitHub account, which this project does not have — re-checked Dec 7, 2026:
+collaborators, orgs, all 6 PRs, and forks all show one account and zero
+forks; see
+[`docs/evidence/fork-pr-live-r11-20261206.md`](docs/evidence/fork-pr-live-r11-20261206.md));
+the commenter fired and skipped cleanly on the first CI run after the pattern landed (push, not PR).
 Comments are deduplicated since round 8 — each run patches the single marked github-actions[bot] comment instead of posting a new one (proven live on PR #6: run 47666051176 posted comment 7459735946, run 47666474606 updated the same comment; exactly 1 marked bot comment — see docs/evidence/pr-bot-dedup-20261206.md); suggestions only appear for Safe-Fixer patches on
 `allow_fix` verdicts. It never executes PR code. Live mode needs
 `GEMINI_API_KEY` / `ANTHROPIC_API_KEY` secrets.

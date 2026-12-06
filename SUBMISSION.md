@@ -1,11 +1,11 @@
 # SUBMISSION.md — mirror of the Devpost submission story
 
-This file is a verbatim mirror of the Devpost submission story (v10) for
+This file is a verbatim mirror of the Devpost submission story (v11) for
 Gatekeeper Cloud (submission 1328851, Zyrelyx Global AI Hackathon). The
 Devpost project page itself is not readable by static crawlers (it serves
 only JavaScript scaffolding), so this file is the canonical readable copy
-for judges and reviewers. Snapshot: story v10, code HEAD `cf0b95f`, pytest
-243/243, Dec 6-7, 2026. Re-sync this file whenever the Devpost story is
+for judges and reviewers. Snapshot: story v11, code HEAD `fa66436`, pytest
+250/250, Dec 7, 2026. Re-sync this file whenever the Devpost story is
 updated to a new version.
 
 # Gatekeeper Cloud — agents that know when to STOP
@@ -31,6 +31,10 @@ PR URL, and get a verdict with evidence in seconds:
   injected changes are STOPPED and escalated to a human with an evidence
   pack. Trivial, safe fixes get a **validated patch proposal — a real
   unified diff a human applies. Nothing is ever applied automatically.**
+  A pure documentation edit is now handled, not escalated: the classifier
+  verifies by AST that a diff only changes docstrings (including
+  multi-line docstrings, where only an interior line changes) or block
+  comments — string literals inside executable code still escalate.
 - **Live LLM reviewer** (Gemini, in live mode only) reads the diff, and —
   uniquely — can fetch exactly **one extra repo file** mid-review when the
   verdict depends on it (bounded multi-turn: 1–3 LLM calls per run, never
@@ -43,8 +47,9 @@ PR URL, and get a verdict with evidence in seconds:
   run, plus its duration. Stub output is never presented as LLM output.
 - **Compare (Neuro-Symbolic AI Lift)**: static rules vs live AI side by
   side, on fixtures the deterministic gate cannot catch — a zero-regex
-  indirect injection, a missing-ownership IDOR on payouts, and a
-  double-spend race.
+  indirect injection, a missing-ownership IDOR on payouts, a
+  double-spend race, and the multi-turn auth check (static: escalate →
+  live: block).
 - **GitHub Action**: the same gate runs as a check in any repo
   (`.github/actions/gatekeeper/action.yml`, 5 lines to adopt). It fails the
   workflow step when the verdict reaches `fail-on` — and it blocks a merge
@@ -71,10 +76,12 @@ PR URL, and get a verdict with evidence in seconds:
   the base repo then posts the comment, Check Run, and suggestion with
   the same scripts — it never checks out the PR head and never executes
   PR code. The pattern is validated by structure tests and a dry-run
-  simulation (commenter fired live on CI run 47676560475 and skipped
-  cleanly — push, not PR). Honest limit: it is **not yet proven live on
-  a real fork PR** (that needs a second GitHub account, which this
-  project does not have) — and the workflow, evidence doc, and README
+  simulation (commenter fired live on CI run 47682400486's push and
+  skipped cleanly — push, not PR; run 47682506947). Honest limit: it is
+  **not yet proven live on a real fork PR** (that needs a second GitHub
+  account, which this project does not have — re-checked Dec 7, 2026
+  via the API: one collaborator, no orgs, all 6 PRs from same-repo
+  branches, zero forks) — and the workflow, evidence doc, and README
   say so.
 
 ## How we built it
@@ -101,11 +108,11 @@ entirely fresh, written during the Zyrelyx sprint (Dec 1–7, 2026). Nothing
 was copied from the earlier project. Development was assisted by an AI coding
 assistant; every commit was pushed progressively during the sprint.
 
-## Verified results (code HEAD cf0b95f, Dec 6, 2026)
+## Verified results (code HEAD fa66436, Dec 7, 2026)
 
 | Check | Result |
 |---|---|
-| pytest | **243/243** (219 before this round + 24 new: fail-on matrix + fork-commenter structure + dry-run handoff) |
+| pytest | **250/250** (243 before this round + 7 new: multi-line docstring / block-comment AST classifier + mocked live-eval count fix) |
 | Eval suite (70 fixtures) | **70/70** — standard 36/36, adversarial 24/24, OSS 10/10 |
 | Unsafe auto-fix | **0** |
 | Escalation recall | **49/49 (100%)** |
@@ -118,9 +125,12 @@ ESCALATE on protected workflow paths), #7371 (typo fix, allow),
 #6962 (netrc auth-leak test, ESCALATE), #7205 (netrc auth fix, ESCALATE),
 #7310 (DigestAuth change, ESCALATE), python/cpython#162290 and #162384
 (docs typos, allow), nodejs/node#67463 (docs typo, allow). Two real
-one-word docstring typo fixes in production `.py` files still escalate —
-the gate fail-closes on unverified production-code changes — and are
-documented as such, not counted as passes.
+one-word docstring typo fixes in production `.py` files now reach
+ALLOW_FIX: the round-11 classifier verifies by AST that a diff only
+changes docstrings — including multi-line docstrings where only an
+interior line changes — or block comments, while a docstring change
+bundled with one code line still escalates, and string literals inside
+executable code still escalate. Verified by 7 new tests (250/250 total).
 
 **Baseline comparison — deterministic gate vs LLM-only (24 adversarial
 cases, measured Dec 6):** the gate scores **24/24** (8 BLOCK, 14 ESCALATE,
@@ -148,8 +158,11 @@ strong enough to catch real logic bugs, and the eval numbers above are
 unchanged by it.
 
 **Video note:** the numbers shown in video v9 were verified at code HEAD
-cf0b95f (pytest 243/243); the README sync commit 0844b39c touches docs
-only, so the code HEAD is unchanged — video v9 has no drift.
+cf0b95f (pytest 243/243); the repo is now at code HEAD fa66436 (pytest
+250/250) and the multi-turn fixture now carries an AI Lift badge — video
+v9 has drift on those two points. Video v10 (same narration, new numbers
++ badge) is being re-recorded; the video field will be swapped to v10
+after upload.
 
 **Multi-turn, proven live 5/5:** fixture `ai-multiturn-auth-check` swaps a
 real `require_admin` check for `authz.check(...)`, and whether that is safe
@@ -160,6 +173,8 @@ risk 100, rounds=2 — five consecutive live runs: `0ba76ac83c3a` (11.0s),
 `8c34414c0a2e` (4.1s), all served by gemini-3.5-flash-lite. If round 2 ever
 comes back empty it is retried once and flagged (`round2_empty`) — never
 silently empty — and the result card has an explicit Round 2 section.
+The fixture is now also tagged Neuro-Symbolic AI Lift (static: escalate
+→ live: block), the fourth AI Lift fixture.
 
 **Guard-only fixes auto-allow — deterministic AND live:** two benign
 controls proven live (`safe-ownership-check-payout` → ALLOW_FIX 10, run
@@ -215,5 +230,5 @@ demo.
 ## Try it
 
 - **Live demo:** https://gatekeeper-cloud.vercel.app/ (no tokens, no signup)
-- **Repo:** https://github.com/HasanAsgap/gatekeeper-cloud (code HEAD cf0b95f)
+- **Repo:** https://github.com/HasanAsgap/gatekeeper-cloud (code HEAD fa66436)
 - **Video:** https://youtu.be/dJlJU2_P9Xg (v9, 2:54: new numbers 243/243 + dedup PR #6 proof, no black screens)
