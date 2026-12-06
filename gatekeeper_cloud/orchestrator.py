@@ -573,6 +573,13 @@ class Orchestrator:
             reasons=["cancelled"],
         )
         signals = signals or []
+        # Ronde 19 F-6: mirror the reviewer's evidence coverage onto the
+        # run result (None when the reviewer ran with zero findings, or
+        # did not run at all — never a fake 1.0).
+        _cov = llm_review.evidence_coverage if llm_review is not None else None
+        _cov_n = llm_review.evidence_verified_count if llm_review is not None else 0
+        _cov_total = llm_review.evidence_total_count if llm_review is not None else 0
+        _traps = dict(llm_review.trap_counts) if llm_review is not None else {}
         result = RunResult(
             run_id=run_id,
             title=pr.title,
@@ -585,6 +592,10 @@ class Orchestrator:
             gate_checks=gate_checks,
             classification=classification or [],
             llm_review=llm_review,
+            evidence_coverage=_cov,
+            evidence_verified_count=_cov_n,
+            evidence_total_count=_cov_total,
+            trap_counts=_traps,
             summary=summary or ("Run cancelled by kill switch." if cancelled else ""),
             summary_mode=mode,
             escalation_pack=escalation_pack,

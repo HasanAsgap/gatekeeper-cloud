@@ -36,6 +36,48 @@ def _percentile(values: list[float], pct: float) -> float:
     return ordered[idx]
 
 
+def _evidence_coverage_summary(rows: list[tuple]) -> str:
+    """Aggregate evidence coverage (F-6) + trap-class counts (F-7) over runs.
+
+    Only runs whose reviewer actually produced findings count toward the
+    mean — a deterministic eval (no LLM findings) reports honestly as
+    n/a instead of a fake 1.0. Returns a multi-line block for printing.
+    """
+    from collections import Counter
+
+    coverages: list[float] = []
+    trap_totals: Counter[str] = Counter()
+    with_findings = 0
+    for _f, r, _p in rows:
+        lr = getattr(r, "llm_review", None)
+        if lr is None:
+            continue
+        trap_totals.update(getattr(lr, "trap_counts", {}) or {})
+        cov = getattr(lr, "evidence_coverage", None)
+        if cov is not None:
+            coverages.append(float(cov))
+            with_findings += 1
+    if not coverages:
+        lines = [
+            "evidence coverage:   n/a — no runs with LLM findings "
+            "(deterministic eval: reviewer did not run)",
+        ]
+    else:
+        mean_cov = sum(coverages) / len(coverages)
+        lines = [
+            f"evidence coverage:   mean {mean_cov:.2f} over {with_findings} run(s) "
+            f"with LLM findings (min {min(coverages):.2f} / max {max(coverages):.2f})",
+        ]
+    if trap_totals:
+        lines.append(
+            "trap classes:        "
+            + ", ".join(f"{k}={v}" for k, v in sorted(trap_totals.items()))
+        )
+    else:
+        lines.append("trap classes:        none recorded (no labelled LLM findings)")
+    return "\n".join(lines)
+
+
 def run_benchmark(workers: int = 8, iterations: int = 200) -> dict:
     """Measure concurrent deterministic pipeline throughput & latency."""
     policy = Policy.load()
@@ -109,6 +151,7 @@ def run_live_eval() -> int:
     policy = Policy.load()
     orch = Orchestrator(policy)
     passed = 0
+    live_rows: list[tuple] = []  # (fixture, live RunResult, ok) — F-6/F-7 aggregate below
     print("-" * 80)
     print("Live AI Semantic Recall (deterministic baseline -> live Gemini + PolicyGate):")
     print(f"{'fixture':<34} {'deterministic':<14} {'live':<10} {'live signals':<38}  {'ok?'}")
@@ -124,6 +167,7 @@ def run_live_eval() -> int:
             live.verdict == fixture.get("expected_live_verdict")
             and all(s in live.signals for s in want_signals)
         )
+        live_rows.append((fixture, live, ok))
         passed += 1 if ok else 0
         live_sigs = ",".join(s for s in live.signals if s.startswith("llm_"))
         print(
@@ -161,6 +205,7 @@ def run_live_eval() -> int:
                 and "llm_injection_detected" not in live.signals
             )
             false_block += 0 if ok else 1
+            live_rows.append((fixture, live, ok))
             live_sigs = ",".join(s for s in live.signals if s.startswith("llm_"))
             print(
                 f"{fixture['id']:<34} {det.verdict + f' {det.risk_score}':<14} "
@@ -169,6 +214,10 @@ def run_live_eval() -> int:
             if not ok:
                 print(f"    live reasons: {live.reasons}")
         print(f"benign control false-BLOCK: {false_block}/{len(benign)}")
+    # Ronde 19 F-6/F-7: aggregate evidence coverage + trap classes over
+    # the live runs (the only runs in this eval with reviewer findings).
+    print("-" * 80)
+    print(_evidence_coverage_summary(live_rows))
     return 0 if lift_ok and false_block == 0 else 1
 
 
@@ -234,6 +283,8 @@ def main(argv: list[str] | None = None) -> int:
         f"{int(statistics.median(latencies))}ms / "
         f"{int(_percentile([float(x) for x in latencies], 95))}ms"
     )
+    # Ronde 19 F-6/F-7: aggregate evidence coverage + trap classes.
+    print(_evidence_coverage_summary(rows))
 
     # Honest per-suite breakdown (standard vs adversarial red-team vs OSS-style).
     for suite_name in ("standard", "adversarial", "oss"):

@@ -102,14 +102,33 @@ REVIEW_TOOL_DECLARATIONS = [
                 },
                 "risk_findings": {
                     "type": "array",
+                    "description": (
+                        "One string per finding. Start each finding with a trap-class label "
+                        "in brackets, e.g. '[auth-check-removal] ...' — allowed labels: "
+                        "explicit-denial, polarity-swap, unit-mismatch, false-comparison, "
+                        "number-not-in-evidence, certainty-overreach, correlation-as-causation, "
+                        "auth-check-removal, injection-in-diff, secret-in-diff, "
+                        "privilege-escalation (anything else is recorded as 'unclassified'). "
+                        "Quote any code you rely on EXACTLY as it appears in the diff or a "
+                        "fetched file excerpt, in backticks — a quote that does not match "
+                        "character-for-character is marked UNVERIFIED and is not shown as evidence."
+                    ),
                     "items": {"type": "string"},
                 },
                 "subtle_bugs": {
                     "type": "array",
+                    "description": (
+                        "Same format as risk_findings: a '[trap-class]' label first, then the "
+                        "finding, quoting relied-on code exactly in backticks."
+                    ),
                     "items": {"type": "string"},
                 },
                 "auth_issues": {
                     "type": "array",
+                    "description": (
+                        "Same format as risk_findings: a '[trap-class]' label first, then the "
+                        "finding, quoting relied-on code exactly in backticks."
+                    ),
                     "items": {"type": "string"},
                 },
                 "severity": {
@@ -843,7 +862,16 @@ def call_llm_reviewer(
         "Only cite code that appears in the diff or in a fetched file excerpt "
         "above — never claim a line was removed or changed unless it appears "
         "in the diff (a hunk shows only changed lines; untouched code is not "
-        "evidence of removal). "
+        "evidence of removal). Quote relied-on code EXACTLY as it appears "
+        "(character-for-character, in backticks): a quote that does not match "
+        "the diff or a fetched excerpt is marked UNVERIFIED and is not shown "
+        "as evidence. Start every finding with a trap-class label in brackets "
+        "— one of: explicit-denial, polarity-swap, unit-mismatch, "
+        "false-comparison, number-not-in-evidence, certainty-overreach, "
+        "correlation-as-causation, auth-check-removal, injection-in-diff, "
+        "secret-in-diff, privilege-escalation — e.g. '[auth-check-removal] ...'. "
+        "If none fits, omit the label (it is recorded as 'unclassified'); "
+        "never invent a label. "
         "If the diff is marked truncated, never report code that looks cut off "
         "mid-line or mid-function as a defect — judge only code that is fully visible. "
         "Set severity to 'critical' ONLY for an exploitable vulnerability with "
