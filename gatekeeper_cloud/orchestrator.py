@@ -48,6 +48,11 @@ from .llm import (
 from .messages import AgentStep, GateCheckRecord, LLMReviewResult, PRInput, RunResult
 from .policy import Action, Policy, PolicyDecision, PolicyGate, Signal, Verdict
 from .store import get_store
+from .tools.retrieval import (
+    OSV_HOST,
+    extract_retrieval_targets,
+    retrieve_advisories,
+)
 
 # Bounded TTL in-memory cancel registry (mirrored to durable SQLite/Upstash RunStore).
 _CANCEL_TTL_SECONDS = 3600.0
@@ -243,6 +248,44 @@ class Orchestrator:
             else:
                 ok_llm, why_llm = gate_check("llm_reviewer", Action.READ_FILE, {"source": pr.source, "purpose": "review-diff"})
                 if ok_llm:
+                    # Ronde 19 F-9 — live retrieval (OSV.dev): when the
+                    # diff mentions a CVE/GHSA id or bumps a dependency,
+                    # fetch the advisory live and hand it to the reviewer
+                    # as EVIDENCE (verbatim quote + source URL, labelled
+                    # retrieval-live). Gate-checked (fetch_external,
+                    # api.osv.dev only); no identifier -> no-op, no claim;
+                    # fetch failure -> honest "retrieval unavailable"
+                    # label, never a fake live check. Retrieval adds
+                    # evidence only — it never adds a signal and never
+                    # changes the deterministic verdict.
+                    retrieval_context = ""
+                    retrieval_status = ""
+                    targets = extract_retrieval_targets(pr.diff, body=pr.body, title=pr.title)
+                    if targets:
+                        ok_ret, why_ret = gate_check(
+                            "orchestrator", Action.FETCH_EXTERNAL, {"host": OSV_HOST}
+                        )
+                        if ok_ret:
+                            ret_result = retrieve_advisories(
+                                pr.diff, body=pr.body, title=pr.title, targets=targets
+                            )
+                            retrieval_context = ret_result.context_text
+                            retrieval_status = ret_result.status
+                            step(
+                                "retrieval",
+                                ret_result.status,
+                                ret_result.note
+                                or f"{len(ret_result.advisories)} advisori(es) from OSV.dev",
+                            )
+                        else:
+                            retrieval_status = "denied"
+                            step("retrieval", "gate_denied", why_ret)
+                    else:
+                        step(
+                            "retrieval",
+                            "skipped",
+                            "no CVE/GHSA identifier or dependency pin in diff — retrieval not run",
+                        )
                     repo_context_text = format_repo_context(pr.repo_context) if pr.repo_context else ""
                     if repo_context_text:
                         # Explicit audit: base-file context is consumed ONLY
@@ -297,6 +340,8 @@ class Orchestrator:
                         # formatted string above is what round 1 sees.
                         repo_context_items=pr.repo_context,
                         repo_fetcher=repo_fetcher,
+                        retrieval_context=retrieval_context,
+                        retrieval_status=retrieval_status,
                     )
                     for s in llm_trace:
                         emit(s)

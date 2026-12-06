@@ -708,6 +708,8 @@ class LLMReviewerAgent:
         budget_counted: bool = False,
         repo_context_items: list[dict[str, Any]] | None = None,
         repo_fetcher: Callable[[str], tuple[str, bool]] | None = None,
+        retrieval_context: str = "",
+        retrieval_status: str = "",
     ) -> tuple[LLMReviewResult, list[Signal], list[AgentStep], list[GateCheckRecord]]:
         trace: list[AgentStep] = []
         new_signals: list[Signal] = []
@@ -838,6 +840,8 @@ class LLMReviewerAgent:
             fetch_file=fetch_cb,
             fetchable_paths=fetchable_paths,
             fetch_on_demand=repo_fetcher is not None,
+            retrieval_context=retrieval_context,
+            retrieval_status=retrieval_status,
         )
         if not raw.ok:
             result = LLMReviewResult(
@@ -846,6 +850,8 @@ class LLMReviewerAgent:
                 model=raw.model,
                 fallback_reason=raw.error,
                 rate_limited=raw.rate_limited,
+                retrieval_status=retrieval_status,
+                retrieval_context=retrieval_context,
             )
             trace.append(AgentStep(
                 agent="llm_reviewer",
@@ -1112,6 +1118,8 @@ class LLMReviewerAgent:
             evidence_verified_count=evidence_verified_count,
             evidence_total_count=evidence_total_count,
             trap_counts=trap_counts,
+            retrieval_status=retrieval_status or raw.retrieval_status,
+            retrieval_context=retrieval_context,
         )
         return result, new_signals, trace, gate_records
 

@@ -82,6 +82,12 @@ class LLMReviewResult(BaseModel):
     # A rate-limit refusal keeps the deterministic verdict (with a badge) and
     # must NOT escalate a safe PR the way a missing/unavailable LLM does.
     rate_limited: bool = False
+    # Live retrieval (ronde 19 F-9): "found" / "none" / "unavailable" /
+    # "" (not attempted — no identifier in the diff). context is the exact
+    # block handed to the reviewer (verbatim advisory quotes + source URLs,
+    # or the honest "retrieval unavailable" notice).
+    retrieval_status: str = ""
+    retrieval_context: str = ""
 
 
 class RunResult(BaseModel):
