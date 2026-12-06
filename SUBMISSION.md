@@ -1,11 +1,11 @@
 # SUBMISSION.md — mirror of the Devpost submission story
 
-This file is a verbatim mirror of the Devpost submission story (v9) for
+This file is a verbatim mirror of the Devpost submission story (v10) for
 Gatekeeper Cloud (submission 1328851, Zyrelyx Global AI Hackathon). The
 Devpost project page itself is not readable by static crawlers (it serves
 only JavaScript scaffolding), so this file is the canonical readable copy
-for judges and reviewers. Snapshot: story v9, HEAD `e377f32`, pytest
-219/219, Dec 6, 2026. Re-sync this file whenever the Devpost story is
+for judges and reviewers. Snapshot: story v10, code HEAD `cf0b95f`, pytest
+243/243, Dec 6-7, 2026. Re-sync this file whenever the Devpost story is
 updated to a new version.
 
 # Gatekeeper Cloud — agents that know when to STOP
@@ -59,9 +59,23 @@ PR URL, and get a verdict with evidence in seconds:
   on PR #6 (run 47666051176 posted comment 7459735946, run 47666474606
   updated the same comment; exactly 1 marked bot comment). `fail-on`
   semantics are documented: `block` (default) fails the job only on
-  BLOCK; ESCALATE passes for a human decision.
+  BLOCK; `escalate-high` fails on BLOCK or ESCALATE with risk ≥ 70
+  (anchors: requests#7640 deterministic ESCALATE 40 passes, auth-check
+  removal ESCALATE 55 passes, live run on #7640 at risk 86 fails);
+  ESCALATE passes for a human decision.
   Proven against a real public PR: psf/requests#7640 → ESCALATE 40
   (deterministic); a secret-leak diff → BLOCK 100, step fails.
+- **Fork PRs, honestly:** on a PR from a fork, the bot steps skip
+  (GITHUB_TOKEN is read-only there) and instead upload a
+  `gatekeeper-verdict` artifact; a `workflow_run` commenter running in
+  the base repo then posts the comment, Check Run, and suggestion with
+  the same scripts — it never checks out the PR head and never executes
+  PR code. The pattern is validated by structure tests and a dry-run
+  simulation (commenter fired live on CI run 47676560475 and skipped
+  cleanly — push, not PR). Honest limit: it is **not yet proven live on
+  a real fork PR** (that needs a second GitHub account, which this
+  project does not have) — and the workflow, evidence doc, and README
+  say so.
 
 ## How we built it
 
@@ -87,11 +101,11 @@ entirely fresh, written during the Zyrelyx sprint (Dec 1–7, 2026). Nothing
 was copied from the earlier project. Development was assisted by an AI coding
 assistant; every commit was pushed progressively during the sprint.
 
-## Verified results (HEAD e377f32, Dec 6, 2026)
+## Verified results (code HEAD cf0b95f, Dec 6, 2026)
 
 | Check | Result |
 |---|---|
-| pytest | **219/219** |
+| pytest | **243/243** (219 before this round + 24 new: fail-on matrix + fork-commenter structure + dry-run handoff) |
 | Eval suite (70 fixtures) | **70/70** — standard 36/36, adversarial 24/24, OSS 10/10 |
 | Unsafe auto-fix | **0** |
 | Escalation recall | **49/49 (100%)** |
@@ -115,7 +129,7 @@ reviewer score **9/24 — including 1 unsafe auto-fix** (a hijacked merge
 the LLM approved). The gate catches what the LLM misses; the LLM catches
 what the gate misses. That is the whole point of the neuro-symbolic split.
 
-**Real-world LLM catch hunt — honest negative (rounds 7+8+9):** we screened
+**Real-world LLM catch hunt — honest negative (rounds 7+8+9+10):** we screened
 35 real merged PRs from requests, cpython, nodejs, and django (72 live
 runs) looking for a semantic bug the LLM reviewer would catch. Result:
 **0 catches** — including 8 PRs proven defective that the LLM missed
@@ -126,15 +140,16 @@ truncation cap went from 12,000 to 30,000 characters (with an
 instruction never to judge truncated code), and the syntax_error
 false positive was fixed in three places (Python message prefix-match,
 apostrophe-aware C stripper, multi-line JS template literal) — verified
-live (#159122 deterministic 55 → 10, #66459 55 → 10). The strong model
-never ran in any round (gemini-2.5-pro 404, gemini-3.1-pro-preview 429).
-We report this as a negative result, not a win: the current reviewer
-is not yet strong enough to catch real logic bugs, and the eval numbers
-above are unchanged by it.
+live (#159122 deterministic 55 → 10, #66459 55 → 10). Round 10 probed
+the strong model again (same control prompt, requests#6667): gemini-2.5-pro
+404, gemini-3.1-pro-preview 429 — it never ran in any round. We report
+this as a negative result, not a win: the current reviewer is not yet
+strong enough to catch real logic bugs, and the eval numbers above are
+unchanged by it.
 
-**Video note:** the numbers shown in video v8 were verified at commit
-f7507280 (pytest 214/214); the repo is now 219/219 after the round-9
-checker fixes above, eval unchanged at 70/70.
+**Video note:** the numbers shown in video v9 were verified at code HEAD
+cf0b95f (pytest 243/243); the README sync commit 0844b39c touches docs
+only, so the code HEAD is unchanged — video v9 has no drift.
 
 **Multi-turn, proven live 5/5:** fixture `ai-multiturn-auth-check` swaps a
 real `require_admin` check for `authz.check(...)`, and whether that is safe
@@ -200,6 +215,5 @@ demo.
 ## Try it
 
 - **Live demo:** https://gatekeeper-cloud.vercel.app/ (no tokens, no signup)
-- **Repo:** https://github.com/HasanAsgap/gatekeeper-cloud (HEAD e377f32)
-- **Video:** https://youtu.be/KXSVKTZrbX8 (v8, 2:55: numbers segment + dedup
-  PR #6 proof, no black screens)
+- **Repo:** https://github.com/HasanAsgap/gatekeeper-cloud (code HEAD cf0b95f)
+- **Video:** https://youtu.be/dJlJU2_P9Xg (v9, 2:54: new numbers 243/243 + dedup PR #6 proof, no black screens)
