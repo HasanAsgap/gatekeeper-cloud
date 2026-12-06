@@ -22,7 +22,9 @@ Honest guards (never post a wrong suggestion):
 
 Uses the ``gh`` CLI (preinstalled on ubuntu-latest runners), which reads
 GH_TOKEN. No PAT needed: the workflow GITHUB_TOKEN with
-``pull-requests: write`` can create review comments.
+``pull-requests: write`` can create review comments. Posts use
+``gh api --input`` with a JSON payload file — ``-f line=36`` sends the
+string "36" and GitHub rejects it with 422 ("not an integer").
 """
 
 from __future__ import annotations
@@ -117,7 +119,14 @@ def post_review_comment(
     end: int,
     suggestion_lines: list[str],
     dry_run: bool,
-) -> None:
+) -> bool:
+    """Post one suggestion review comment. Returns True on success.
+
+    Uses ``gh api --input`` with a JSON payload file: ``-f line=36``
+    sends the string "36" and GitHub rejects it with 422
+    ("For 'properties/line', \"36\" is not an integer"). The JSON payload
+    carries real integers.
+    """
     body = (
         "```suggestion\n"
         + "\n".join(suggestion_lines)
@@ -129,36 +138,43 @@ def post_review_comment(
     )
     if dry_run:
         print(f"[dry-run] {path}:{start}-{end}\n{body}\n---")
-        return
+        return True
+    payload: dict[str, object] = {
+        "body": body,
+        "commit_id": head_sha,
+        "path": path,
+        "line": end,
+        "side": "RIGHT",
+    }
+    if start != end:
+        payload["start_line"] = start
+        payload["start_side"] = "RIGHT"
     with tempfile.NamedTemporaryFile(
-        "w", suffix=".txt", delete=False, encoding="utf-8"
+        "w", suffix=".json", delete=False, encoding="utf-8"
     ) as fh:
-        fh.write(body)
-        body_file = fh.name
+        json.dump(payload, fh)
+        payload_file = fh.name
     try:
-        cmd = [
-            "gh", "api",
-            f"repos/{repo}/pulls/{pr_number}/comments",
-            "--method", "POST",
-            "-f", f"commit_id={head_sha}",
-            "-f", f"path={path}",
-            "-f", f"line={end}",
-            "-f", "side=RIGHT",
-            "-f", f"body=@{body_file}",
-        ]
-        if start != end:
-            cmd += ["-f", f"start_line={start}", "-f", "start_side=RIGHT"]
-        out = subprocess.run(cmd, capture_output=True, text=True, check=False)
+        out = subprocess.run(
+            [
+                "gh", "api",
+                f"repos/{repo}/pulls/{pr_number}/comments",
+                "--method", "POST",
+                "--input", payload_file,
+            ],
+            capture_output=True, text=True, check=False,
+        )
         if out.returncode != 0:
             print(
                 f"warning: failed to post suggestion for {path}:{start}-{end}: "
                 f"{out.stderr.strip()[:300]}",
                 file=sys.stderr,
             )
-        else:
-            print(f"posted suggestion: {path}:{start}-{end}")
+            return False
+        print(f"posted suggestion: {path}:{start}-{end}")
+        return True
     finally:
-        os.unlink(body_file)
+        os.unlink(payload_file)
 
 
 def main() -> int:
@@ -191,24 +207,27 @@ def main() -> int:
     pr_files = parse_diff(pr_diff)
     patch_files = parse_diff(patch)
     posted = 0
+    failed = 0
     for path, patch_hunks in patch_files.items():
         pr_hunks = pr_files.get(path)
         if pr_hunks is None or len(pr_hunks) != len(patch_hunks):
             print(f"skip {path}: hunk shape mismatch with PR diff", file=sys.stderr)
             continue
         for pr_hunk, patch_hunk in zip(pr_hunks, patch_hunks):
-            if posted >= MAX_SUGGESTIONS:
+            if posted + failed >= MAX_SUGGESTIONS:
                 print(f"reached {MAX_SUGGESTIONS} suggestions; stopping", file=sys.stderr)
                 return 0
             found = hunk_suggestions(pr_hunk, patch_hunk)
             if found is None:
                 continue
             start, end, lines = found
-            post_review_comment(
+            if post_review_comment(
                 repo, pr_number, head_sha, path, start, end, lines, dry_run
-            )
-            posted += 1
-    print(f"suggestion comments posted: {posted}")
+            ):
+                posted += 1
+            else:
+                failed += 1
+    print(f"suggestion comments posted: {posted}, failed: {failed}")
     return 0
 
 
