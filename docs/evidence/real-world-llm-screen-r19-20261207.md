@@ -233,3 +233,17 @@ kuota 429, pro-latest belum pernah berhasil dicoba), dan/atau (b)
 sinyal deterministik baru untuk kelas cacat yang sudah diketahui, dan
 (c) perbaikan syntax checker untuk FP curl — ketiganya di luar tugas
 P2 ronde ini.
+
+
+---
+
+## Addendum — 4th FP class fixed (koordinator, 7 Des ~06:00 WIB)
+
+Screening ronde 19 menemukan 3× `syntax_error: unmatched closing ')'` false positive baru di curl#23431 (kode yang dikompilasi upstream). Dua mekanisme akar yang berbeda, keduanya diperbaiki dan dibuktikan pada diff asli:
+
+1. **ASCII art di dalam block comment `/* */`** (2 file test baru lib3235.c/lib3236.c): `_strip_c_comments_and_strings` tidak pernah melacak state block comment multi-baris, jadi `)` di dalam art (`|_) |`) dibaca sebagai kode. Perbaikan: stripper kini melacak state `in_block` antar baris (commit `a40ec6e`).
+2. **Fragment continuation closer** (lib/cw-pause.c): baris tambahan `ctx->buf_total, (int)result);` menutup call yang dibuka di baris context (tidak termasuk added lines). Perbaikan: untuk file yang sudah ada (fragmen), closer dengan stack kosong dilewati — hanya mismatched closer yang definitif; file baru tetap strict (commit `e5ac601`).
+
+Re-screen deterministik diff curl#23431 asli sesudah kedua perbaikan: verdict ESCALATE, risk **100 → 55**, signals hanya `diff_too_large` + `non_trivial_code_change`, **0 syntax_error**. Test regresi baru: 5 test sintaks (3 block-comment + fragment continuation + mismatched-closer-masih-flagged), full suite 297 passed, eval 70/70.
+
+Catatan: verdict tetap ESCALATE atas alasan sah (diff terlalu besar + perubahan non-trivial), bukan karena FP. LLM tetap melewatkan cacat nyata PR ini (alasan revert: "tests were failing widely" — butuh eksekusi, tidak terlihat dari diff saja) — honest negative 0/48 tetap berdiri.
