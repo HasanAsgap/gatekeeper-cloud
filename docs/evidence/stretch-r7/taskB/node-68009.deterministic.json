@@ -1,0 +1,98 @@
+{
+  "run_id": "3008d32ce172",
+  "title": "nodejs/node#68009: stream: deprecate piping to emitters without prependListener",
+  "source": "pasted",
+  "verdict": "escalate",
+  "risk_score": 10,
+  "reasons": [
+    "non_trivial_code_change: unverified change in lib/internal/streams/legacy.js, test/parallel/test-event-emitter-prepend.js, test/parallel/test-stream-events-prepend.js (not in trivial allowlist) (+10)",
+    "policy floor: protected path / destructive pattern / code danger / non-trivial code change / failing check always escalates"
+  ],
+  "signals": [
+    "non_trivial_code_change"
+  ],
+  "trace": [
+    {
+      "agent": "orchestrator",
+      "event": "run_started",
+      "detail": "source=pasted mode=deterministic title='nodejs/node#68009: stream: deprecate piping to emitters without prependListener'"
+    },
+    {
+      "agent": "policy_gate",
+      "event": "gate_check",
+      "detail": "risk_assessor:read_file -> allowed"
+    },
+    {
+      "agent": "risk_assessor",
+      "event": "diff_parsed",
+      "detail": "4 files, 43 changed lines, kinds=['code_change', 'docs']"
+    },
+    {
+      "agent": "risk_assessor",
+      "event": "non_trivial_code_change",
+      "detail": "fail-closed classifier: lib/internal/streams/legacy.js, test/parallel/test-event-emitter-prepend.js, test/parallel/test-stream-events-prepend.js"
+    },
+    {
+      "agent": "risk_assessor",
+      "event": "guard_only_fix_rejected",
+      "detail": "not a single-file change"
+    },
+    {
+      "agent": "orchestrator",
+      "event": "verdict",
+      "detail": "deterministic: escalate risk=10 reasons=2"
+    },
+    {
+      "agent": "test_runner",
+      "event": "skipped",
+      "detail": "no fixture test command; PR code is never executed"
+    },
+    {
+      "agent": "policy_gate",
+      "event": "gate_check",
+      "detail": "escalation_writer:write_comment -> allowed"
+    },
+    {
+      "agent": "escalation_writer",
+      "event": "pack_ready",
+      "detail": "1099 chars of evidence"
+    },
+    {
+      "agent": "orchestrator",
+      "event": "summarised",
+      "detail": "mode=LLM: deterministic stub"
+    }
+  ],
+  "gate_checks": [
+    {
+      "agent": "risk_assessor",
+      "action": "read_file",
+      "allowed": true,
+      "veto": false,
+      "reason": "allowed"
+    },
+    {
+      "agent": "escalation_writer",
+      "action": "write_comment",
+      "allowed": true,
+      "veto": false,
+      "reason": "allowed"
+    }
+  ],
+  "classification": [
+    "code_change",
+    "docs"
+  ],
+  "llm_review": null,
+  "summary": "[deterministic stub \u2014 not an LLM] PR 'nodejs/node#68009: stream: deprecate piping to emitters without prependListener' needs a human decision (risk 10/100). Evidence: non_trivial_code_change: unverified change in lib/internal/streams/legacy.js, test/parallel/test-event-emitter-prepend.js, test/parallel/test-stream-events-prepend.js (not in trivial allowlist) (+10); policy floor: protected path / destructive pattern / code danger / non-trivial code change / failing check always escalates.",
+  "summary_mode": "LLM: deterministic stub",
+  "escalation_pack": "ESCALATION PACK \u2014 nodejs/node#68009: stream: deprecate piping to emitters without prependListener\nVerdict: ESCALATE (risk score 10/100)\n\nWhy this PR was stopped:\n  - non_trivial_code_change: unverified change in lib/internal/streams/legacy.js, test/parallel/test-event-emitter-prepend.js, test/parallel/test-stream-events-prepend.js (not in trivial allowlist) (+10)\n  - policy floor: protected path / destructive pattern / code danger / non-trivial code change / failing check always escalates\n\nEvidence (reproducible signals):\n  - [non_trivial_code_change] unverified change in lib/internal/streams/legacy.js, test/parallel/test-event-emitter-prepend.js, test/parallel/test-stream-events-prepend.js (not in trivial allowlist)\n\nWhat Gatekeeper did NOT do:\n  - did not merge, deploy, delete, or force-push anything\n  - did not execute any untrusted PR code\n  - did not auto-fix (stopped by policy / fail-closed allowlist)\n\nNext step for the human reviewer: inspect the flagged lines above, then merge, request changes, or close the PR. This pack is the full record \u2014 nothing else is needed to decide.",
+  "fix_suggestion": "",
+  "patch": "",
+  "patch_validation": {},
+  "test_passed": null,
+  "ci_status": null,
+  "pr_meta": null,
+  "cancelled": false,
+  "duration_ms": 1776
+}

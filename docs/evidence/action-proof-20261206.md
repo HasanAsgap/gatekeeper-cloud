@@ -50,9 +50,16 @@ Full JSONs: `docs/evidence/{safe,risky,block}.json`; diffs alongside them.
   (exit 2) when the verdict reaches `fail-on`. A merge is blocked only if
   the repo's branch protection requires this check to pass. Without branch
   protection, a failing check is advisory.
-- **It posts no PR comment, no review, and no GitHub Check Run.** The
+- **UPDATE (stretch ronde 7, 6 Dec 2026): it DOES now post a PR comment,
+  a Check Run, and a suggested patch** — see
+  [`pr-bot-proof-20261206.md`](pr-bot-proof-20261206.md). The
+  paragraph below is the pre-ronde-7 state and no longer applies:
+  ~~It posts no PR comment, no review, and no GitHub Check Run. The
   verdict goes to the step summary (`GITHUB_STEP_SUMMARY`) and to the
-  action outputs `verdict` / `risk-score` for downstream steps.
+  action outputs `verdict` / `risk-score` for downstream steps.~~
+  Remaining limits: fork PRs get a read-only token (bot steps skip);
+  one new comment per push (no dedup); suggestions only for Safe-Fixer
+  patches on `allow_fix` verdicts.
 - **Default `fail-on: block` does not fail on ESCALATE.** Removing an auth
   check escalates (risk 55) but exits 0 with the default. Repos that want
   any risky PR to fail the check must set `fail-on: escalate`.

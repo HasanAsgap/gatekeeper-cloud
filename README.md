@@ -157,12 +157,25 @@ real public PR — psf/requests#7640 → ESCALATE 40 (deterministic) — and
 against a secret-leak diff → BLOCK 100, exit 2 (step fails). Full proof:
 [`docs/evidence/action-proof-20261206.md`](docs/evidence/action-proof-20261206.md).
 
+**PR bot (stretch ronde 7, proven on real runs):** with
+`post-comment: "true"` + `github-token: ${{ secrets.GITHUB_TOKEN }}` the
+action also posts the verdict as a PR comment, creates a Check Run
+(`success` / `neutral` / `failure` from the verdict), and posts the
+Safe-Fixer patch as a `` ```suggestion `` review comment — all with the
+workflow `GITHUB_TOKEN`, no PAT. Proof (PR #3 ESCALATE 100 + neutral
+Check Run; PR #4 ALLOW_FIX 0 + success Check Run + suggestion posted
+and applied):
+[`docs/evidence/pr-bot-proof-20261206.md`](docs/evidence/pr-bot-proof-20261206.md).
+
 Honest limits: the action fails the workflow step when the verdict reaches
 `fail-on` — it blocks a merge only if your branch protection requires this
-check. It posts no PR comment, review, or Check Run, and default
-`fail-on: block` does not fail on ESCALATE (an auth-check removal escalates
-at risk 55; set `fail-on: escalate` to fail on that). It never executes PR
-code. Live mode needs `GEMINI_API_KEY` / `ANTHROPIC_API_KEY` secrets.
+check. For PRs from forks the token is read-only, so the bot steps skip
+(the verdict still lands in the step summary); each push posts one new
+comment (no dedup yet); suggestions only appear for Safe-Fixer patches on
+`allow_fix` verdicts. Default `fail-on: block` does not fail on ESCALATE
+(an auth-check removal escalates at risk 55; set `fail-on: escalate` to
+fail on that). It never executes PR code. Live mode needs
+`GEMINI_API_KEY` / `ANTHROPIC_API_KEY` secrets.
 
 ## Quickstart (local, < 15 min)
 

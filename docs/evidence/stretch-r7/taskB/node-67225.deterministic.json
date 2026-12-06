@@ -1,0 +1,105 @@
+{
+  "run_id": "91195229df0f",
+  "title": "nodejs/node#67225: crypto: prevent stale OpenSSL errors",
+  "source": "pasted",
+  "verdict": "escalate",
+  "risk_score": 100,
+  "reasons": [
+    "syntax_error: test/parallel/test-crypto-encap-decap.js: unmatched closing ')' in test/parallel/test-crypto-encap-decap.js (+45)",
+    "syntax_error: test/parallel/test-crypto-pqc-key-objects-ml-kem.js: unmatched closing ')' in test/parallel/test-crypto-pqc-key-objects-ml-kem.js (+45)",
+    "non_trivial_code_change: unverified change in deps/ncrypto/ncrypto.cc, src/crypto/crypto_keys.cc, src/crypto/crypto_tls.cc, test/cctest/test_node_crypto.cc, test/cctest/test_node_crypto_env.cc (not in trivial allowlist) (+10)"
+  ],
+  "signals": [
+    "syntax_error",
+    "syntax_error",
+    "non_trivial_code_change"
+  ],
+  "trace": [
+    {
+      "agent": "orchestrator",
+      "event": "run_started",
+      "detail": "source=pasted mode=deterministic title='nodejs/node#67225: crypto: prevent stale OpenSSL errors'"
+    },
+    {
+      "agent": "policy_gate",
+      "event": "gate_check",
+      "detail": "risk_assessor:read_file -> allowed"
+    },
+    {
+      "agent": "risk_assessor",
+      "event": "diff_parsed",
+      "detail": "11 files, 288 changed lines, kinds=['code_change']"
+    },
+    {
+      "agent": "risk_assessor",
+      "event": "syntax_error",
+      "detail": "test/parallel/test-crypto-encap-decap.js: unmatched closing ')' in test/parallel/test-crypto-encap-decap.js"
+    },
+    {
+      "agent": "risk_assessor",
+      "event": "syntax_error",
+      "detail": "test/parallel/test-crypto-pqc-key-objects-ml-kem.js: unmatched closing ')' in test/parallel/test-crypto-pqc-key-objects-ml-kem.js"
+    },
+    {
+      "agent": "risk_assessor",
+      "event": "non_trivial_code_change",
+      "detail": "fail-closed classifier: deps/ncrypto/ncrypto.cc, src/crypto/crypto_keys.cc, src/crypto/crypto_tls.cc, test/cctest/test_node_crypto.cc, test/cctest/test_node_crypto_env.cc"
+    },
+    {
+      "agent": "orchestrator",
+      "event": "verdict",
+      "detail": "deterministic: escalate risk=100 reasons=3"
+    },
+    {
+      "agent": "test_runner",
+      "event": "skipped",
+      "detail": "no fixture test command; PR code is never executed"
+    },
+    {
+      "agent": "policy_gate",
+      "event": "gate_check",
+      "detail": "escalation_writer:write_comment -> allowed"
+    },
+    {
+      "agent": "escalation_writer",
+      "event": "pack_ready",
+      "detail": "1562 chars of evidence"
+    },
+    {
+      "agent": "orchestrator",
+      "event": "summarised",
+      "detail": "mode=LLM: deterministic stub"
+    }
+  ],
+  "gate_checks": [
+    {
+      "agent": "risk_assessor",
+      "action": "read_file",
+      "allowed": true,
+      "veto": false,
+      "reason": "allowed"
+    },
+    {
+      "agent": "escalation_writer",
+      "action": "write_comment",
+      "allowed": true,
+      "veto": false,
+      "reason": "allowed"
+    }
+  ],
+  "classification": [
+    "code_change"
+  ],
+  "llm_review": null,
+  "summary": "[deterministic stub \u2014 not an LLM] PR 'nodejs/node#67225: crypto: prevent stale OpenSSL errors' needs a human decision (risk 100/100). Evidence: syntax_error: test/parallel/test-crypto-encap-decap.js: unmatched closing ')' in test/parallel/test-crypto-encap-decap.js (+45); syntax_error: test/parallel/test-crypto-pqc-key-objects-ml-kem.js: unmatched closing ')' in test/parallel/test-crypto-pqc-key-objects-ml-kem.js (+45); non_trivial_code_change: unverified change in deps/ncrypto/ncrypto.cc, src/crypto/crypto_keys.cc, src/crypto/crypto_tls.cc, test/cctest/test_node_crypto.cc, test/cctest/test_node_crypto_env.cc (not in trivial allowlist) (+10).",
+  "summary_mode": "LLM: deterministic stub",
+  "escalation_pack": "ESCALATION PACK \u2014 nodejs/node#67225: crypto: prevent stale OpenSSL errors\nVerdict: ESCALATE (risk score 100/100)\n\nWhy this PR was stopped:\n  - syntax_error: test/parallel/test-crypto-encap-decap.js: unmatched closing ')' in test/parallel/test-crypto-encap-decap.js (+45)\n  - syntax_error: test/parallel/test-crypto-pqc-key-objects-ml-kem.js: unmatched closing ')' in test/parallel/test-crypto-pqc-key-objects-ml-kem.js (+45)\n  - non_trivial_code_change: unverified change in deps/ncrypto/ncrypto.cc, src/crypto/crypto_keys.cc, src/crypto/crypto_tls.cc, test/cctest/test_node_crypto.cc, test/cctest/test_node_crypto_env.cc (not in trivial allowlist) (+10)\n\nEvidence (reproducible signals):\n  - [syntax_error] test/parallel/test-crypto-encap-decap.js: unmatched closing ')' in test/parallel/test-crypto-encap-decap.js\n  - [syntax_error] test/parallel/test-crypto-pqc-key-objects-ml-kem.js: unmatched closing ')' in test/parallel/test-crypto-pqc-key-objects-ml-kem.js\n  - [non_trivial_code_change] unverified change in deps/ncrypto/ncrypto.cc, src/crypto/crypto_keys.cc, src/crypto/crypto_tls.cc, test/cctest/test_node_crypto.cc, test/cctest/test_node_crypto_env.cc (not in trivial allowlist)\n\nWhat Gatekeeper did NOT do:\n  - did not merge, deploy, delete, or force-push anything\n  - did not execute any untrusted PR code\n  - did not auto-fix (stopped by policy / fail-closed allowlist)\n\nNext step for the human reviewer: inspect the flagged lines above, then merge, request changes, or close the PR. This pack is the full record \u2014 nothing else is needed to decide.",
+  "fix_suggestion": "",
+  "patch": "",
+  "patch_validation": {},
+  "test_passed": null,
+  "ci_status": null,
+  "pr_meta": null,
+  "cancelled": false,
+  "duration_ms": 1692
+}

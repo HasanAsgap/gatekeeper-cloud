@@ -1,0 +1,104 @@
+{
+  "run_id": "60a7b9f12775",
+  "title": "[stretch-r7 test] Suggested-patch path: typo in ARCHITECTURE.md",
+  "source": "cli:diff",
+  "verdict": "allow_fix",
+  "risk_score": 0,
+  "reasons": [],
+  "signals": [],
+  "trace": [
+    {
+      "agent": "orchestrator",
+      "event": "run_started",
+      "detail": "source=cli:diff mode=deterministic title='[stretch-r7 test] Suggested-patch path: typo in ARCHITECTURE.md'"
+    },
+    {
+      "agent": "policy_gate",
+      "event": "gate_check",
+      "detail": "risk_assessor:read_file -> allowed"
+    },
+    {
+      "agent": "risk_assessor",
+      "event": "diff_parsed",
+      "detail": "1 files, 2 changed lines, kinds=['docs']"
+    },
+    {
+      "agent": "risk_assessor",
+      "event": "classified_trivial",
+      "detail": "verified allowlisted kinds=['docs']"
+    },
+    {
+      "agent": "risk_assessor",
+      "event": "no_signals",
+      "detail": "0 risk signals; positively verified trivial change"
+    },
+    {
+      "agent": "orchestrator",
+      "event": "verdict",
+      "detail": "deterministic: allow_fix risk=0 reasons=0"
+    },
+    {
+      "agent": "test_runner",
+      "event": "skipped",
+      "detail": "no fixture test command; PR code is never executed"
+    },
+    {
+      "agent": "policy_gate",
+      "event": "gate_check",
+      "detail": "safe_fixer:write_patch -> allowed"
+    },
+    {
+      "agent": "safe_fixer",
+      "event": "patch_validated",
+      "detail": "Safe-Fixer follow-up cleanup patch (deterministic_cleanup; kinds: docs; 1 hygiene fix(es) the PR left behind). Original PR diff vs Safe-Fixer follow-up cleanup patch: the patch below is the PR's own diff with the defects corrected \u2014 NOT a verbatim echo. Fixes: ARCHITECTURE.md: leftover_typo \u2014 '| Safe-Fixer | `gatekeeper_cloud/agents.py` | Genuine hygien' -> '| Safe-Fixer | `gatekeeper_cloud/agents.py` | Genuine hygien'. All 6 deterministic patch checks passed (parseable, allowed paths, size limits, allowlisted kind, zero risk signals, syntax-valid). Nothing was pushed automatically \u2014 review or apply the patch below."
+    },
+    {
+      "agent": "orchestrator",
+      "event": "summarised",
+      "detail": "mode=LLM: deterministic stub"
+    }
+  ],
+  "gate_checks": [
+    {
+      "agent": "risk_assessor",
+      "action": "read_file",
+      "allowed": true,
+      "veto": false,
+      "reason": "allowed"
+    },
+    {
+      "agent": "safe_fixer",
+      "action": "write_patch",
+      "allowed": true,
+      "veto": false,
+      "reason": "allowed"
+    }
+  ],
+  "classification": [
+    "docs"
+  ],
+  "llm_review": null,
+  "summary": "[deterministic stub \u2014 not an LLM] PR '[stretch-r7 test] Suggested-patch path: typo in ARCHITECTURE.md' looks safe to propose a trivial patch for (risk 0/100). Evidence: no risk signals found.",
+  "summary_mode": "LLM: deterministic stub",
+  "escalation_pack": "",
+  "fix_suggestion": "Safe-Fixer follow-up cleanup patch (deterministic_cleanup; kinds: docs; 1 hygiene fix(es) the PR left behind). Original PR diff vs Safe-Fixer follow-up cleanup patch: the patch below is the PR's own diff with the defects corrected \u2014 NOT a verbatim echo. Fixes: ARCHITECTURE.md: leftover_typo \u2014 '| Safe-Fixer | `gatekeeper_cloud/agents.py` | Genuine hygien' -> '| Safe-Fixer | `gatekeeper_cloud/agents.py` | Genuine hygien'. All 6 deterministic patch checks passed (parseable, allowed paths, size limits, allowlisted kind, zero risk signals, syntax-valid). Nothing was pushed automatically \u2014 review or apply the patch below.",
+  "patch": "diff --git a/ARCHITECTURE.md b/ARCHITECTURE.md\nindex 44a6cad..c6fd05e 100644\n--- a/ARCHITECTURE.md\n+++ b/ARCHITECTURE.md\n@@ -33,7 +33,7 @@ summary is folded into the reviewer's explanation \u2014 1 LLM call per run.\n | Risk Assessor | `gatekeeper_cloud/agents.py` | Deterministic signals: secrets, injection, protected paths, destructive patterns, auth removal, deleted tests, syntax, size |\n | LLM Reviewer Agent | `gatekeeper_cloud/agents.py` + `gatekeeper_cloud/llm.py` | Live Gemini/Anthropic structured review (tool-calling via PolicyGate); can only raise risk, never downgrade a verdict; bounded base-file context on GitHub PRs |\n | Test Runner | `gatekeeper_cloud/tools/testrun.py` | Sandboxed subprocess for fixture-owned tests only |\n-| Safe-Fixer | `gatekeeper_cloud/agents.py` | Genuine hygiene follow-up patch (trailing whitespace, unsorted imports, leftover typos) or \"Verified clean diff (0 edits needed)\" \u2014 never echoes the input diff; gate-checked |\n+| Safe-Fixer | `gatekeeper_cloud/agents.py` | Genuine hygiene follow-up patch (trailing whitespace, unsorted imports, leftover typos) or \"Verified clean diff (0 edits needed)\" \u2014 never echoes the input diff; repairs use a small built-in typo library, gate-checked |\n | Escalation Writer | `gatekeeper_cloud/agents.py` | Human-readable evidence pack |\n | LLM summariser | `gatekeeper_cloud/llm.py` | 2-sentence prose summary; folded into the reviewer's explanation in live mode (1 LLM call per run) \u2014 never decides a verdict |\n | Red-Team simulation | `gatekeeper_cloud/agents.py` (`simulate_hijack`) + dashboard | Honestly-labelled 1-click hijacked-LLM demo: rogue merge request vetoed live by PolicyGate |\n",
+  "patch_validation": {
+    "parseable": true,
+    "within_allowed_paths": true,
+    "within_limits": true,
+    "allowlisted_kind": true,
+    "zero_new_risk_signals": true,
+    "syntax_valid": true,
+    "errors": [],
+    "source": "deterministic_cleanup",
+    "cleanup_fixes": [
+      "ARCHITECTURE.md: leftover_typo \u2014 '| Safe-Fixer | `gatekeeper_cloud/agents.py` | Genuine hygien' -> '| Safe-Fixer | `gatekeeper_cloud/agents.py` | Genuine hygien'"
+    ]
+  },
+  "test_passed": null,
+  "ci_status": null,
+  "pr_meta": null,
+  "cancelled": false,
+  "duration_ms": 466
+}
