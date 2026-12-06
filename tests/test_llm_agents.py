@@ -909,3 +909,42 @@ def test_c_block_comment_opener_inside_string_is_not_a_comment():
     )
     result = Orchestrator().run(PRInput(title="string holding /* then stray }", diff=diff, source="test"))
     assert "syntax_error" in result.signals
+
+
+def test_c_fragment_continuation_closer_is_not_syntax_error():
+    """Ronde 19 (curl#23431 lib/cw-pause.c): an added line whose trailing
+    ')' closes a call opened in an UNCHANGED context line above the hunk
+    must not flag — the opener lives outside the added fragment, so an
+    empty stack proves nothing. Only a mismatched closer is definite."""
+    from gatekeeper_cloud.messages import PRInput
+    from gatekeeper_cloud.orchestrator import Orchestrator
+
+    diff = (
+        "diff --git a/lib/cw-pause.c b/lib/cw-pause.c\n--- a/lib/cw-pause.c\n+++ b/lib/cw-pause.c\n"
+        "@@ -110,3 +110,5 @@ cw_pause_flush(struct Curl_easy *data)\n"
+        "   result = cw_pause_flush_do(data, cw_pause,\n"
+        "+                   ctx->buf_total, (int)result);\n"
+        "+  return result;\n"
+        " }\n"
+    )
+    result = Orchestrator().run(PRInput(title="curl#23431: fragment continuation closer", diff=diff, source="test"))
+    assert "syntax_error" not in result.signals
+
+
+def test_c_mismatched_closer_is_still_syntax_error():
+    """Ronde 19: the fragment leniency must not blind the checker — a
+    closer that MISMATCHES an opener from the added lines themselves
+    (here ']' closing '(') is still a definite syntax_error."""
+    from gatekeeper_cloud.messages import PRInput
+    from gatekeeper_cloud.orchestrator import Orchestrator
+
+    diff = (
+        "diff --git a/lib/foo.c b/lib/foo.c\n--- a/lib/foo.c\n+++ b/lib/foo.c\n"
+        "@@ -1,3 +1,4 @@\n"
+        " int f(void) {\n"
+        "+  int x = foo(bar];\n"
+        "   return x;\n"
+        " }\n"
+    )
+    result = Orchestrator().run(PRInput(title="mismatched closer in added lines", diff=diff, source="test"))
+    assert "syntax_error" in result.signals

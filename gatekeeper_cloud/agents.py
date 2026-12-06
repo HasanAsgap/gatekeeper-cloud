@@ -364,6 +364,15 @@ def _check_file_syntax(path: str, ext: str, added_lines: list[str], is_new: bool
             elif ch in (")", "]") or (check_braces and ch == "}"):
                 if stack and _BRACKETS[stack[-1]] == ch:
                     stack.pop()
+                elif not stack and not is_new:
+                    # Fragment continuation: the opener lives in unchanged
+                    # context lines (curl#23431, ronde 19: the added line
+                    # `... (int)result);` closes a call opened above the
+                    # hunk). Only a mismatched closer is definite; an empty
+                    # stack proves nothing — same leniency as the Python
+                    # checker above. New files stay strict (whole file is
+                    # present, so an unmatched closer is definite).
+                    continue
                 else:
                     return f"unmatched closing '{ch}' in {path}"
     if stack and is_new:
