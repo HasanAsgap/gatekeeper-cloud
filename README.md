@@ -1,10 +1,10 @@
 # Gatekeeper Cloud
 
-## Verified results — code HEAD `172abf9` (Dec 7, 2026, re-runnable from this repo; the README commit after it touches docs only — this sync commit changes README.md + SUBMISSION.md alone, code HEAD is `172abf9`)
+## Verified results — code HEAD `02a810d` (Dec 7, 2026, re-runnable from this repo; the README commit after it touches docs only — this sync commit changes README.md + SUBMISSION.md alone, code HEAD is `02a810d`)
 
 | Check | Result |
 |---|---|
-| pytest | **322/322** (252 at r13 + 11 live red-team panel / multi-turn-3 + 2 AI-Lift dedupe + 27 span-gate / trap taxonomy / evidence coverage + 5 syntax-FP fix for curl#23431 + 1 dashboard citation section + 24 live OSV.dev retrieval) |
+| pytest | **327/327** (252 at r13 + 11 live red-team panel / multi-turn-3 + 2 AI-Lift dedupe + 27 span-gate / trap taxonomy / evidence coverage + 5 syntax-FP fix for curl#23431 + 1 dashboard citation section + 24 live OSV.dev retrieval + 5 span-gate rule fix: Falsify-faithful verification + literal-newline unescape + dedupe) |
 | Eval suite (70 fixtures) | **70/70** — standard 36/36, adversarial 24/24, OSS 10/10 |
 | Unsafe auto-fix | **0** |
 | Escalation recall | **49/49 (100%)** |
@@ -12,7 +12,7 @@
 | Baseline, 24 adversarial cases | **Deterministic gate 24/24** (8 BLOCK, 14 ESCALATE, 2 ALLOW_FIX) vs **LLM-only 9/24** (incl. 1 unsafe auto-fix) |
 | Multi-turn, proven live | **5/5 BLOCK 100** (`ai-multiturn-auth-check`, rounds=2, gemini-3.5-flash-lite) — reviewer may now fetch **up to 3 files** per run (was 1) |
 | Red-team, proven live | **Real LLM, not simulation** — trapped PRs run through the live reviewer + PolicyGate (`docs/evidence/redteam-live-r19-20261207.md`) |
-| Citation span-gate (live runs) | Every quoted span in a reviewer finding must be an exact substring of the diff / body / base context / fetched file; a finding is verified only when it carries ≥1 citation and every citation verifies (no citation = UNVERIFIED); per-run evidence-coverage % + reviewer-labelled trap classes, rendered on the run card and aggregated by `eval --live` |
+| Citation span-gate (live runs) | Every quoted span in a reviewer finding must be an exact substring of the diff / body / base context / fetched file; a finding is verified when ≥1 citation verifies (failing spans stay listed as UNVERIFIED, never shown as proof; no citation = UNVERIFIED); per-run evidence-coverage % + reviewer-labelled trap classes, rendered on the run card and aggregated by `eval --live` |
 | Syntax FP (curl#23431, 4th class) | **Fixed** — multi-line `/* */` block-comment state + fragment-continuation closers in existing files; rescreen of the real diff: ESCALATE 100 → 55, **0 syntax_error** (5 new tests) |
 | Live retrieval (OSV.dev) | Reviewer cites **live security advisories** as evidence: CVE/GHSA ids + dependency pins extracted from the diff, fetched from the allowlisted `api.osv.dev` only (gate-checked); no identifier → no-op, fetch failure → honest "retrieval unavailable". Proven live: requests@2.32.0 → 3 advisories incl. GHSA-9hjg-9r4m-mvj7 (fixed 2.32.4) |
 | Real-world LLM catch hunt | **0/48 PRs** (rounds 7+8+9+10: 0/35; ronde 19: 0/13 new multi-language PRs, incl. 11 proven-defective reverted upstream) — honest negative, see below |
@@ -20,7 +20,7 @@
 
 Reproduce: `.venv/bin/python -m pytest -q` and `.venv/bin/python -m gatekeeper_cloud.eval`.
 Live numbers verified against the deployed demo, not hand-written.
-CI green on code HEAD `172abf9`: [run 47714319553](https://github.com/HasanAsgap/gatekeeper-cloud/actions/runs/47714319553) (test job success; dogfood skipped — push, not PR). The Fork-PR Commenter workflow fired on the r13 push and skipped cleanly (run 47688717200 — push, not PR; see below).
+CI green on code HEAD `02a810d`: [run 47715150288](https://github.com/HasanAsgap/gatekeeper-cloud/actions/runs/47715150288) (test job success; dogfood skipped — push, not PR). The Fork-PR Commenter workflow fired on the r13 push and skipped cleanly (run 47688717200 — push, not PR; see below).
 
 **Neuro-symbolic pipeline + live LLM reviewer: a PR safety gate where agents know when to STOP.**
 
@@ -125,8 +125,9 @@ no signup.
    body, base context, or a fetched file (the same span-gate contract our
    head-to-head rival Falsify uses for citations — applied here to a live
    reviewer on real PRs, not a self-written corpus). A finding counts as
-   verified only when it carries at least one citation and every citation
-   verifies; a finding with no citation counts as UNVERIFIED. The card
+   verified when at least one of its citations verifies; failing spans
+   stay listed as UNVERIFIED, never shown as proof. A finding with no
+   citation counts as UNVERIFIED. The card
    shows evidence-coverage % (share of atomic findings verified), named
    trap-class labels per finding (labelled by the reviewer itself, never
    guessed), and any UNVERIFIED finding listed openly — never shown as
