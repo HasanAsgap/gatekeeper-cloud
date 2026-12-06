@@ -141,6 +141,14 @@ def _strip_c_comments_and_strings(line: str) -> str:
         if ch == "/" and i + 1 < n and line[i + 1] == "/":
             break
         if ch in ("'", '"', "`"):
+            # An apostrophe inside a word (e.g. "subclass's" in a C comment)
+            # is not a string delimiter: treating it as one swallowed the
+            # closing paren and faked an "unclosed bracket" (cpython#163218,
+            # ronde 8). A real char literal never follows a word character.
+            if ch == "'" and i > 0 and (line[i - 1].isalnum() or line[i - 1] == "_"):
+                out.append(ch)
+                i += 1
+                continue
             in_quote = ch
             i += 1
             continue
@@ -259,10 +267,12 @@ def _check_python_chunk(lines: list[str]) -> str | None:
         # "unexpected indent" / "expected an indented block" are the classic
         # symptoms of a fragment (added lines without their context lines,
         # e.g. a body line whose `try:` is unchanged context) — never flag
-        # on those alone. Other messages still flag.
-        if exc.msg not in (
-            "unexpected indent",
-            "expected an indented block",
+        # on those alone. CPython appends a suffix ("... after function
+        # definition on line 1"), so exact matching missed them and flagged
+        # valid diffs (cpython#159122, #158489, ronde 8) — prefix-match.
+        # Other messages still flag.
+        if not exc.msg.startswith(
+            ("unexpected indent", "expected an indented block")
         ):
             # Avoid false positives on multi-line expression continuations inside an existing call.
             if not first_code.startswith((".", ",", ")", "]", "}")):
@@ -344,7 +354,12 @@ def _check_file_syntax(path: str, ext: str, added_lines: list[str], is_new: bool
                     stack.pop()
                 else:
                     return f"unmatched closing '{ch}' in {path}"
-    if stack:
+    if stack and is_new:
+        # Only a whole new file can be judged complete: a fragment of an
+        # existing file legitimately ends mid-expression (its closer lives
+        # in unchanged context lines) — flagging that faked "unclosed
+        # bracket" on valid diffs (cpython#163218, ronde 8). Unmatched
+        # closers above still fire for existing files.
         return f"unclosed bracket '{stack[-1]}' in {path}"
     return None
 
