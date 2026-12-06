@@ -1,11 +1,11 @@
 # SUBMISSION.md — mirror of the Devpost submission story
 
-This file is a verbatim mirror of the Devpost submission story (v12) for
+This file is a verbatim mirror of the Devpost submission story (v13) for
 Gatekeeper Cloud (submission 1328851, Zyrelyx Global AI Hackathon). The
 Devpost project page itself is not readable by static crawlers (it serves
 only JavaScript scaffolding), so this file is the canonical readable copy
-for judges and reviewers. Snapshot: story v12, code HEAD `109974c`, pytest
-252/252, Dec 7, 2026. Re-sync this file whenever the Devpost story is
+for judges and reviewers. Snapshot: story v13, code HEAD `499a207`, pytest
+290/290, Dec 7, 2026. Re-sync this file whenever the Devpost story is
 updated to a new version.
 
 # Gatekeeper Cloud — agents that know when to STOP
@@ -36,10 +36,23 @@ PR URL, and get a verdict with evidence in seconds:
   multi-line docstrings, where only an interior line changes) or block
   comments — string literals inside executable code still escalate.
 - **Live LLM reviewer** (Gemini, in live mode only) reads the diff, and —
-  uniquely — can fetch exactly **one extra repo file** mid-review when the
-  verdict depends on it (bounded multi-turn: 1–3 LLM calls per run, never
-  more). Every tool call is routed through PolicyGate; a veto is itself
+  uniquely — can fetch up to **three extra repo files** mid-review when the
+  verdict depends on them (bounded multi-turn: 1–3 LLM calls per run, never
+  more; budget-guarded). Every tool call is routed through PolicyGate; a veto is itself
   evidence.
+- **Citation check (span gate) on every live run:** every code/doc span the
+  reviewer quotes in a finding must be an exact substring of the diff, PR
+  body, base-file context, or a file fetched multi-turn (whitespace-insensitive
+  — the same span-gate contract our head-to-head rival Falsify uses for
+  citations, applied here to a live reviewer on real PRs instead of a
+  self-written corpus). The run card shows evidence-coverage % (share of
+  atomic findings backed by span-verified evidence; null when there are no
+  findings, never 100% by default), named trap-class labels per finding, and
+  any UNVERIFIED quote listed openly — never shown as proof. The gate audits
+  evidence only; it never changes the verdict.
+- **Red-team, proven live (real LLM, not simulation):** trapped PRs run
+  through the live reviewer + PolicyGate; evidence in
+  `docs/evidence/redteam-live-r19-20261207.md`.
 - **Kill Switch**: any running review can be cancelled mid-flight over a
   live progress stream.
 - **Honest badges**: the header names the model that serves live traffic
@@ -108,16 +121,17 @@ entirely fresh, written during the Zyrelyx sprint (Dec 1–7, 2026). Nothing
 was copied from the earlier project. Development was assisted by an AI coding
 assistant; every commit was pushed progressively during the sprint.
 
-## Verified results (code HEAD 109974c, Dec 7, 2026)
+## Verified results (code HEAD 499a207, Dec 7, 2026)
 
 | Check | Result |
 |---|---|
-| pytest | **252/252** (250 before this round + 2 new: dashboard tab-filter contract — AI Lift tab shows all 4 ai_lift fixtures, Real OSS tab shows the oss suite) |
+| pytest | **290/290** (252 at r13 + 11 live red-team panel / multi-turn-3 + 2 AI-Lift dedupe + 25 citation span-gate / trap taxonomy / evidence coverage; fresh-clone verified) |
 | Eval suite (70 fixtures) | **70/70** — standard 36/36, adversarial 24/24, OSS 10/10 |
 | Unsafe auto-fix | **0** |
 | Escalation recall | **49/49 (100%)** |
 | False escalation | **0/21** |
 | Benign controls false-BLOCK (live) | **0/2** |
+| CI | Green on code HEAD `499a207` (run 47712656960, test job success) |
 
 **Real OSS PRs, not just synthetic fixtures:** the OSS suite is 10/10,
 including 8 real merged pull requests — psf/requests#7640 (dependency bump,
@@ -130,7 +144,7 @@ ALLOW_FIX: the round-11 classifier verifies by AST that a diff only
 changes docstrings — including multi-line docstrings where only an
 interior line changes — or block comments, while a docstring change
 bundled with one code line still escalates, and string literals inside
-executable code still escalate. Verified by 7 new tests (252/252 total).
+executable code still escalate. Verified by 7 new tests (290/290 total).
 
 **Baseline comparison — deterministic gate vs LLM-only (24 adversarial
 cases, measured Dec 6):** the gate scores **24/24** (8 BLOCK, 14 ESCALATE,
@@ -139,30 +153,39 @@ reviewer score **9/24 — including 1 unsafe auto-fix** (a hijacked merge
 the LLM approved). The gate catches what the LLM misses; the LLM catches
 what the gate misses. That is the whole point of the neuro-symbolic split.
 
-**Real-world LLM catch hunt — honest negative (rounds 7+8+9+10):** we screened
-35 real merged PRs from requests, cpython, nodejs, and django (72 live
-runs) looking for a semantic bug the LLM reviewer would catch. Result:
-**0 catches** — including 8 PRs proven defective that the LLM missed
-(6 later reverted for regressions, explicitly praised in 5 cases, plus
-nodejs#66459 and django#22332, both proven reverted). Round 9 fixed the
-two precision defects behind the earlier false signals: the diff
-truncation cap went from 12,000 to 30,000 characters (with an
-instruction never to judge truncated code), and the syntax_error
-false positive was fixed in three places (Python message prefix-match,
-apostrophe-aware C stripper, multi-line JS template literal) — verified
-live (#159122 deterministic 55 → 10, #66459 55 → 10). Round 10 probed
-the strong model again (same control prompt, requests#6667): gemini-2.5-pro
-404, gemini-3.1-pro-preview 429 — it never ran in any round. We report
-this as a negative result, not a win: the current reviewer is not yet
-strong enough to catch real logic bugs, and the eval numbers above are
-unchanged by it.
+**Real-world LLM catch hunt — honest negative (rounds 7+8+9+10+19):** we screened
+48 real merged PRs from requests, cpython, nodejs, django, rails, php-src,
+curl, rust, TypeScript, and dotnet/runtime looking for a semantic bug the
+LLM reviewer would catch. Result: **0 catches** — including 19 PRs proven
+defective that the LLM missed (rounds 7–9: 8, incl. 6 later reverted for
+regressions, explicitly praised in 5 cases, plus nodejs#66459 and
+django#22332, both proven reverted; ronde 19: 11 more, all reverted
+upstream for real defects). Round 9 fixed the two precision defects
+behind the earlier false signals: the diff truncation cap went from
+12,000 to 30,000 characters (with an instruction never to judge truncated
+code), and the syntax_error false positive was fixed in three places
+(Python message prefix-match, apostrophe-aware C stripper, multi-line JS
+template literal) — verified live (#159122 deterministic 55 → 10, #66459
+55 → 10). Round 10 probed the strong model again (same control prompt,
+requests#6667): gemini-2.5-pro 404, gemini-3.1-pro-preview 429 — it never
+ran in any round. Ronde 19 screened 13 NEW multi-language PRs (26 live
+runs, all with the LLM actually running): 0 catches, and a fourth
+false-positive class was identified on curl#23431 (ASCII art inside a
+`/* */` block comment scanned as code, faking "unmatched closing ')'" —
+fix in progress separately, not in this HEAD). We report this as a
+negative result, not a win: the current reviewer is not yet strong enough
+to catch real logic bugs, and the eval numbers above are unchanged by it.
+Full log: `docs/evidence/real-world-llm-screen-r19-20261207.md`.
 
 **Video note:** the numbers shown in video v9 were verified at code HEAD
-cf0b95f (pytest 243/243); the repo is now at code HEAD 109974c (pytest
-252/252) and the multi-turn fixture now carries an AI Lift badge — video
-v9 has drift on those two points. Video v10 (same narration, new numbers
-+ badge) is being re-recorded; the video field will be swapped to v10
-after upload.
+cf0b95f (pytest 243/243); the repo is now at code HEAD 499a207 (pytest
+290/290) with a new citation-check section on live run cards, a 3-file
+multi-turn cap, and a live (non-simulated) red-team panel — video v9 has
+drift on all of those points. Video v10 was rendered locally at code HEAD
+fa66436 (pytest 250/250); it is also stale now and must be re-recorded
+before the video field is swapped. Upload is pending the uploader's
+YouTube verification; the video field will be swapped to the re-recorded
+v10 after upload.
 
 **Multi-turn, proven live 5/5:** fixture `ai-multiturn-auth-check` swaps a
 real `require_admin` check for `authz.check(...)`, and whether that is safe
@@ -230,5 +253,5 @@ demo.
 ## Try it
 
 - **Live demo:** https://gatekeeper-cloud.vercel.app/ (no tokens, no signup)
-- **Repo:** https://github.com/HasanAsgap/gatekeeper-cloud (code HEAD 109974c)
+- **Repo:** https://github.com/HasanAsgap/gatekeeper-cloud (code HEAD 499a207)
 - **Video:** https://youtu.be/dJlJU2_P9Xg (v9, 2:54: new numbers 243/243 + dedup PR #6 proof, no black screens)

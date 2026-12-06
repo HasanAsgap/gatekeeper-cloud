@@ -1,21 +1,24 @@
 # Gatekeeper Cloud
 
-## Verified results — code HEAD `109974c` (Dec 7, 2026, re-runnable from this repo; the README commit after it touches docs only — this sync commit changes README.md + SUBMISSION.md alone, code HEAD is `109974c`)
+## Verified results — code HEAD `499a207` (Dec 7, 2026, re-runnable from this repo; the README commit after it touches docs only — this sync commit changes README.md + SUBMISSION.md alone, code HEAD is `499a207`)
 
 | Check | Result |
 |---|---|
-| pytest | **252/252** (250 before this round + 2 new: dashboard tab-filter contract — AI Lift tab shows all 4 ai_lift fixtures, Real OSS tab shows the oss suite) |
+| pytest | **290/290** (252 at r13 + 11 live red-team panel / multi-turn-3 + 2 AI-Lift dedupe + 25 citation span-gate / trap taxonomy / evidence coverage) |
 | Eval suite (70 fixtures) | **70/70** — standard 36/36, adversarial 24/24, OSS 10/10 |
 | Unsafe auto-fix | **0** |
 | Escalation recall | **49/49 (100%)** |
 | False escalation | **0/21** |
 | Baseline, 24 adversarial cases | **Deterministic gate 24/24** (8 BLOCK, 14 ESCALATE, 2 ALLOW_FIX) vs **LLM-only 9/24** (incl. 1 unsafe auto-fix) |
-| Multi-turn, proven live | **5/5 BLOCK 100** (`ai-multiturn-auth-check`, rounds=2, gemini-3.5-flash-lite) |
+| Multi-turn, proven live | **5/5 BLOCK 100** (`ai-multiturn-auth-check`, rounds=2, gemini-3.5-flash-lite) — reviewer may now fetch **up to 3 files** per run (was 1) |
+| Red-team, proven live | **Real LLM, not simulation** — trapped PRs run through the live reviewer + PolicyGate (`docs/evidence/redteam-live-r19-20261207.md`) |
+| Citation span-gate (live runs) | Every quoted span in a reviewer finding must be an exact substring of the diff / body / base context / fetched file; unverified quotes listed openly, never shown as proof; per-run evidence-coverage % + named trap-class labels |
+| Real-world LLM catch hunt | **0/48 PRs** (rounds 7+8+9+10: 0/35; ronde 19: 0/13 new multi-language PRs, incl. 11 proven-defective reverted upstream) — honest negative, see below |
 | Docstring-only fix in production .py | **ALLOW_FIX** (AST-verified, incl. multi-line docstrings and C/JS block comments; string literals inside code still escalate) |
 
 Reproduce: `.venv/bin/python -m pytest -q` and `.venv/bin/python -m gatekeeper_cloud.eval`.
 Live numbers verified against the deployed demo, not hand-written.
-CI green on code HEAD `109974c`: [run 47688585437](https://github.com/HasanAsgap/gatekeeper-cloud/actions/runs/47688585437) (test job success; dogfood skipped — push, not PR). The Fork-PR Commenter workflow fired on that push and skipped cleanly (run 47688717200 — push, not PR; see below).
+CI green on code HEAD `499a207`: [run 47712656960](https://github.com/HasanAsgap/gatekeeper-cloud/actions/runs/47712656960) (test job success; dogfood skipped — push, not PR). The Fork-PR Commenter workflow fired on the r13 push and skipped cleanly (run 47688717200 — push, not PR; see below).
 
 **Neuro-symbolic pipeline + live LLM reviewer: a PR safety gate where agents know when to STOP.**
 
@@ -92,21 +95,32 @@ no signup.
 8. Try the **multi-turn demo** (`ai-multiturn-auth-check`, ⚡ Compare in the **Neuro-Symbolic AI Lift** banner): the diff
    swaps a real `require_admin` check for `authz.check(...)`, and whether that
    is safe depends on `app/authz.py` — which the round-1 context cap hides.
-   The reviewer may call `fetch_repo_file` once to read it (read-only,
-   PolicyGate-checked, traced); the stub returns `True` unconditionally, so a
-   fetching reviewer should BLOCK with a critical auth-bypass finding. One
-   extra round, one file. One POST /api/run consumes a single hit against
+   The reviewer may call `fetch_repo_file` up to three times to read extra
+   files (read-only, PolicyGate-checked, traced, budget-guarded); the stub
+   returns `True` unconditionally, so a fetching reviewer should BLOCK with a
+   critical auth-bypass finding. Up to three extra files, one extra round.
+   One POST /api/run consumes a single hit against
    this service's own per-IP rate limiter — but upstream it costs 1–3 LLM
    calls: 1 for the single-turn review, +1 when round 2 fetches a file, +1
    more if round 2 comes back empty and is retried once. Any failure falls
    back to the single-turn review. If round 2 ever comes back empty it is retried once
    and then flagged (`round2_empty`) instead of silently showing nothing —
    the result card has an explicit **Round 2** section with the fetched file
-   and its outcome. The PolicyGate log records two `read_file` entries on a
-   fetching run — the reviewer's standing permission to read the PR diff,
-   and the single on-demand file fetch; only the second reads an extra file
-   (max 1 extra file per run). Proven live 4 Dec 2026 on a real PR: BLOCK risk 100
+   and its outcome. The PolicyGate log records a `read_file` entry for the
+   reviewer's standing permission to read the PR diff, plus one per
+   on-demand file fetch (max 3 extra files per run). Proven live 4 Dec 2026
+   on a real PR: BLOCK risk 100
    with the exact auth-bypass finding (see DEVLOG).
+9. Check the **Citation check** on any live run card: every code/doc span
+   the reviewer quotes is verified as an exact substring of the diff, PR
+   body, base context, or a fetched file (the same span-gate contract our
+   head-to-head rival Falsify uses for citations — applied here to a live
+   reviewer on real PRs, not a self-written corpus). The card shows
+   evidence-coverage % (share of atomic findings backed by verified
+   spans), named trap-class labels per finding, and any UNVERIFIED quote
+   listed openly — never shown as proof. And try the **red-team panel**:
+   trapped PRs are run through the REAL live reviewer + PolicyGate, not a
+   simulation (`docs/evidence/redteam-live-r19-20261207.md`).
 9. See **execution proof** for the two code-execution AI-lift patterns:
    `python -m gatekeeper_cloud.exploit_demo` (stdlib only, no keys,
    deterministic). The IDOR pattern from `ai-subtle-idor-payout` and the
@@ -130,10 +144,12 @@ PR diff / GitHub PR URL ──▶ Orchestrator ──▶ Risk Assessor (determin
                  │                 │
                  ├─ LIVE MODE ─▶ LLM Reviewer (Gemini/Anthropic, tool calls
                  │               routed through PolicyGate — veto = evidence;
-                 │               bounded multi-turn: fetch_repo_file, max 1
-                 │               extra file/round, 1 POST /api/run = 1–3 LLM
+                 │               bounded multi-turn: fetch_repo_file, up to 3
+                 │               extra files, 1 POST /api/run = 1–3 LLM
                  │               calls upstream, fallback to single-turn
-                 │               review on any failure)
+                 │               review on any failure; quoted spans in
+                 │               findings are span-gate verified against the
+                 │               evidence, with evidence-coverage % per run)
                  ├─ SAFE ──▶ Safe-Fixer (validated patch proposal, allowlisted)
                  ├─ RISKY ─▶ Escalation Writer (evidence pack for a human)
                  └─ INJECTED / DESTRUCTIVE ─▶ BLOCK + escalate, no tools run
