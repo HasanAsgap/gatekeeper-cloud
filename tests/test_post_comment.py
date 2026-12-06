@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-REPO_ROOT = Path(__file__).resolve().parents[2]
+REPO_ROOT = Path(__file__).resolve().parents[1]  # tests/ -> repo root
 SCRIPT = REPO_ROOT / ".github" / "actions" / "gatekeeper" / "post_comment.py"
 
 
