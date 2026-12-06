@@ -23,6 +23,14 @@ inputs:
     description: "Base ref to diff against (defaults to PR base SHA or HEAD~1)"
     required: false
     default: ""
+  post-comment:
+    description: "Post the verdict as a PR comment + Check Run + suggested patch (needs pull-requests:write + checks:write on the job and a PR event; off by default)"
+    required: false
+    default: "false"
+  github-token:
+    description: "Token for posting the PR comment / Check Run / review comment (pass secrets.GITHUB_TOKEN; no PAT needed)"
+    required: false
+    default: ""
 
 outputs:
   verdict:
@@ -31,6 +39,12 @@ outputs:
   risk-score:
     description: "Deterministic risk score (0-100)"
     value: ${{ steps.run.outputs.risk_score }}
+  result-json:
+    description: "Path to the full gate result JSON (same job only)"
+    value: /tmp/gk-result.json
+  summary-md:
+    description: "Path to the Markdown verdict summary (same job only)"
+    value: /tmp/gk-summary.md
 
 runs:
   using: "composite"
@@ -63,10 +77,11 @@ runs:
           --body "${GK_PR_BODY}" \
           --mode "${{ inputs.mode }}" \
           --fail-on "${{ inputs.fail-on }}" \
-          --markdown-summary "${GITHUB_STEP_SUMMARY}" \
+          --markdown-summary /tmp/gk-summary.md \
           --json > /tmp/gk-result.json
         rc=$?
         set -e
+        [ -f /tmp/gk-summary.md ] && cat /tmp/gk-summary.md >> "${GITHUB_STEP_SUMMARY}"
         python - <<'PY'
         import json, os
         data = json.load(open("/tmp/gk-result.json"))
@@ -76,3 +91,70 @@ runs:
         print(f"Gatekeeper Cloud verdict={data['verdict']} risk={data['risk_score']}/100")
         PY
         exit $rc
+
+    # --- PR bot (opt-in via post-comment: "true") -------------------------
+    # All three steps run even when the gate step failed (a BLOCK verdict
+    # exits 2), so the verdict is always visible on the PR. Each step is
+    # continue-on-error: a missing permission must never hide the verdict
+    # or fail the gate itself. They no-op gracefully when there is no PR
+    # event (push), no token, or a fork PR (GITHUB_TOKEN is read-only there).
+    - name: Post PR comment with verdict
+      id: comment
+      if: ${{ always() && inputs.post-comment == 'true' }}
+      shell: bash
+      continue-on-error: true
+      env:
+        GH_TOKEN: ${{ inputs.github-token }}
+        PR_NUMBER: ${{ github.event.pull_request.number }}
+      run: |
+        if [ -z "${GH_TOKEN:-}" ] || [ -z "${PR_NUMBER:-}" ] || [ ! -f /tmp/gk-summary.md ]; then
+          echo "skip PR comment: no token, no PR event, or no summary file"
+          exit 0
+        fi
+        gh pr comment "$PR_NUMBER" --repo "${{ github.repository }}" --body-file /tmp/gk-summary.md
+        echo "posted PR comment on #${PR_NUMBER}"
+
+    - name: Create Check Run with verdict
+      id: check-run
+      if: ${{ always() && inputs.post-comment == 'true' }}
+      shell: bash
+      continue-on-error: true
+      env:
+        GH_TOKEN: ${{ inputs.github-token }}
+        HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        VERDICT: ${{ steps.run.outputs.verdict }}
+        RISK: ${{ steps.run.outputs.risk_score }}
+      run: |
+        if [ -z "${GH_TOKEN:-}" ] || [ ! -f /tmp/gk-summary.md ]; then
+          echo "skip Check Run: no token or no summary file"
+          exit 0
+        fi
+        case "${VERDICT:-}" in
+          allow_fix) CONCLUSION=success ;;
+          block) CONCLUSION=failure ;;
+          *) CONCLUSION=neutral ;;
+        esac
+        gh api "repos/${{ github.repository }}/check-runs" --method POST \
+          -f name="Gatekeeper Cloud" \
+          -f head_sha="$HEAD_SHA" \
+          -f status="completed" \
+          -f conclusion="$CONCLUSION" \
+          -f "output[title]=Gatekeeper Cloud — ${VERDICT:-unknown} (Risk ${RISK:-?}/100)" \
+          -F "output[summary]=@/tmp/gk-summary.md"
+        echo "created Check Run conclusion=${CONCLUSION} on ${HEAD_SHA}"
+
+    - name: Post Safe-Fixer patch as suggested change
+      id: suggest
+      if: ${{ always() && inputs.post-comment == 'true' }}
+      shell: bash
+      continue-on-error: true
+      env:
+        GH_TOKEN: ${{ inputs.github-token }}
+        PR_NUMBER: ${{ github.event.pull_request.number }}
+        HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+      run: |
+        if [ -z "${GH_TOKEN:-}" ] || [ -z "${PR_NUMBER:-}" ] || [ -z "${HEAD_SHA:-}" ]; then
+          echo "skip suggested patch: no token, no PR event, or no head SHA"
+          exit 0
+        fi
+        python3 "${{ github.action_path }}/suggest_patch.py"

@@ -23,12 +23,16 @@ jobs:
 
   # Dogfood: Gatekeeper reviews its own pull requests (deterministic mode,
   # fails the job only on BLOCK — escalations stay human decisions).
+  # post-comment: the gate also posts its verdict as a PR comment, a
+  # Check Run, and (for allow_fix with a Safe-Fixer patch) a suggested
+  # change — all with the workflow GITHUB_TOKEN, no PAT.
   gatekeeper-dogfood:
     runs-on: ubuntu-latest
     if: github.event_name == 'pull_request'
     permissions:
       contents: read
-      pull-requests: read
+      pull-requests: write
+      checks: write
     steps:
       - uses: actions/checkout@v4
         with:
@@ -37,3 +41,5 @@ jobs:
         with:
           mode: deterministic
           fail-on: block
+          post-comment: "true"
+          github-token: ${{ secrets.GITHUB_TOKEN }}
