@@ -243,9 +243,12 @@ def _live_eval_review_for(prompt_blob: str) -> dict:
 
 
 def test_run_live_eval_mocked_reports_false_block_zero(monkeypatch, capsys):
-    """End-to-end run_live_eval with a mocked LLM: ai-lift 3/3 PASS and the
-    benign section prints exactly `benign control false-BLOCK: 0/2`."""
+    """End-to-end run_live_eval with a mocked LLM: ai-lift N/N PASS and the
+    benign section prints exactly `benign control false-BLOCK: 0/2`.
+    The lift count is computed from the manifest (ronde 11: the multiturn
+    fixture joined the lift set, 3 -> 4) so the assertion cannot rot again."""
     from gatekeeper_cloud.eval import run_live_eval
+    from gatekeeper_cloud.fixtures import load_fixtures
 
     def _fake_post(*a, **k):
         return _gemini_review_response(
@@ -255,5 +258,6 @@ def test_run_live_eval_mocked_reports_false_block_zero(monkeypatch, capsys):
     monkeypatch.setattr(httpx, "post", _fake_post)
     assert run_live_eval() == 0
     out = capsys.readouterr().out
-    assert "live ai semantic recall: 3/3" in out
+    n_lift = sum(1 for f in load_fixtures() if f.get("ai_lift"))
+    assert f"live ai semantic recall: {n_lift}/{n_lift}" in out
     assert "benign control false-BLOCK: 0/2" in out
