@@ -1,6 +1,6 @@
 # Gatekeeper Cloud
 
-## Verified results — HEAD `fc48bee` (Dec 6, 2026, re-runnable from this repo)
+## Verified results — code HEAD `ad69cb1` (Dec 6, 2026, re-runnable from this repo; the README commit after it touches docs only)
 
 | Check | Result |
 |---|---|
@@ -170,8 +170,7 @@ and applied):
 Honest limits: the action fails the workflow step when the verdict reaches
 `fail-on` — it blocks a merge only if your branch protection requires this
 check. For PRs from forks the token is read-only, so the bot steps skip
-(the verdict still lands in the step summary); each push posts one new
-comment (no dedup yet); suggestions only appear for Safe-Fixer patches on
+(the verdict still lands in the step summary); comments are deduplicated since round 8 — each run patches the single marked github-actions[bot] comment instead of posting a new one (proven live on PR #6: run 47666051176 posted comment 7459735946, run 47666474606 updated the same comment; exactly 1 marked bot comment — see docs/evidence/pr-bot-dedup-20261206.md); suggestions only appear for Safe-Fixer patches on
 `allow_fix` verdicts. Default `fail-on: block` does not fail on ESCALATE
 (an auth-check removal escalates at risk 55; set `fail-on: escalate` to
 fail on that). It never executes PR code. Live mode needs
