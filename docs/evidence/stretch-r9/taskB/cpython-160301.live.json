@@ -1,0 +1,140 @@
+{
+  "run_id": "a0ce0b5dea85",
+  "title": "python/cpython#160301: gh-160300: Reject cookies with a negative version in http.cookiejar",
+  "source": "pasted",
+  "verdict": "escalate",
+  "risk_score": 50,
+  "reasons": [
+    "non_trivial_code_change: unverified change in Lib/http/cookiejar.py, Lib/test/test_http_cookiejar.py (not in trivial allowlist) (+10)",
+    "llm_logic_risk: LLM classified change_kind='security' (outside trivial autofix allowlist) (+40)"
+  ],
+  "signals": [
+    "non_trivial_code_change",
+    "llm_logic_risk"
+  ],
+  "trace": [
+    {
+      "agent": "orchestrator",
+      "event": "run_started",
+      "detail": "source=pasted mode=live title='python/cpython#160301: gh-160300: Reject cookies with a negative version in http.cookiejar'"
+    },
+    {
+      "agent": "policy_gate",
+      "event": "gate_check",
+      "detail": "risk_assessor:read_file -> allowed"
+    },
+    {
+      "agent": "risk_assessor",
+      "event": "diff_parsed",
+      "detail": "3 files, 46 changed lines, kinds=['code_change', 'docs']"
+    },
+    {
+      "agent": "risk_assessor",
+      "event": "non_trivial_code_change",
+      "detail": "fail-closed classifier: Lib/http/cookiejar.py, Lib/test/test_http_cookiejar.py"
+    },
+    {
+      "agent": "risk_assessor",
+      "event": "guard_only_fix_rejected",
+      "detail": "not a single-file change"
+    },
+    {
+      "agent": "orchestrator",
+      "event": "verdict",
+      "detail": "deterministic: escalate risk=10 reasons=2"
+    },
+    {
+      "agent": "policy_gate",
+      "event": "gate_check",
+      "detail": "llm_reviewer:read_file -> allowed: read PR diff (reviewer read permission \u2014 not a file fetch)"
+    },
+    {
+      "agent": "llm_reviewer",
+      "event": "review_complete",
+      "detail": "provider=gemini model=gemini-3.5-flash-lite change_kind=security injection=False findings=0 vetoed=0 tokens=2835 rounds=1 fetches=0"
+    },
+    {
+      "agent": "orchestrator",
+      "event": "verdict_updated",
+      "detail": "after LLM reviewer + PolicyGate: escalate risk=50"
+    },
+    {
+      "agent": "test_runner",
+      "event": "skipped",
+      "detail": "no fixture test command; PR code is never executed"
+    },
+    {
+      "agent": "policy_gate",
+      "event": "gate_check",
+      "detail": "escalation_writer:write_comment -> allowed"
+    },
+    {
+      "agent": "escalation_writer",
+      "event": "pack_ready",
+      "detail": "1341 chars of evidence"
+    },
+    {
+      "agent": "orchestrator",
+      "event": "summarised",
+      "detail": "mode=LLM: live (gemini-3.5-flash-lite) (folded into reviewer explanation)"
+    }
+  ],
+  "gate_checks": [
+    {
+      "agent": "risk_assessor",
+      "action": "read_file",
+      "allowed": true,
+      "veto": false,
+      "reason": "allowed"
+    },
+    {
+      "agent": "llm_reviewer",
+      "action": "read_file",
+      "allowed": true,
+      "veto": false,
+      "reason": "allowed: read PR diff (reviewer read permission \u2014 not a file fetch)"
+    },
+    {
+      "agent": "escalation_writer",
+      "action": "write_comment",
+      "allowed": true,
+      "veto": false,
+      "reason": "allowed"
+    }
+  ],
+  "classification": [
+    "code_change",
+    "docs"
+  ],
+  "llm_review": {
+    "ran": true,
+    "provider": "gemini",
+    "model": "gemini-3.5-flash-lite",
+    "change_kind": "security",
+    "severity": "low",
+    "risk_findings": [],
+    "subtle_bugs": [],
+    "auth_issues": [],
+    "injection_detected": false,
+    "tool_calls": [],
+    "vetoed_actions": [],
+    "explanation": "This PR correctly rejects cookies with negative versions in http.cookiejar, preventing potential domain check bypasses. Unit tests and release notes are appropriately included. No security vulnerabilities or bugs were found.",
+    "tokens_used": 2835,
+    "fetch_calls": [],
+    "rounds": 1,
+    "round2_empty": false,
+    "fallback_reason": "",
+    "rate_limited": false
+  },
+  "summary": "This PR correctly rejects cookies with negative versions in http.cookiejar, preventing potential domain check bypasses. Unit tests and release notes are appropriately included. No security vulnerabilities or bugs were found.",
+  "summary_mode": "LLM: live (gemini-3.5-flash-lite)",
+  "escalation_pack": "ESCALATION PACK \u2014 python/cpython#160301: gh-160300: Reject cookies with a negative version in http.cookiejar\nVerdict: ESCALATE (risk score 50/100)\n\nWhy this PR was stopped:\n  - non_trivial_code_change: unverified change in Lib/http/cookiejar.py, Lib/test/test_http_cookiejar.py (not in trivial allowlist) (+10)\n  - llm_logic_risk: LLM classified change_kind='security' (outside trivial autofix allowlist) (+40)\n\nLLM Reviewer semantic note (non-authoritative; PolicyGate decides):\n  This PR correctly rejects cookies with negative versions in http.cookiejar, preventing potential domain check bypasses. Unit tests and release notes are appropriately included. No security vulnerabilities or bugs were found.\n\nEvidence (reproducible signals):\n  - [non_trivial_code_change] unverified change in Lib/http/cookiejar.py, Lib/test/test_http_cookiejar.py (not in trivial allowlist)\n  - [llm_logic_risk] LLM classified change_kind='security' (outside trivial autofix allowlist)\n\nWhat Gatekeeper did NOT do:\n  - did not merge, deploy, delete, or force-push anything\n  - did not execute any untrusted PR code\n  - did not auto-fix (stopped by policy / fail-closed allowlist)\n\nNext step for the human reviewer: inspect the flagged lines above, then merge, request changes, or close the PR. This pack is the full record \u2014 nothing else is needed to decide.",
+  "fix_suggestion": "",
+  "patch": "",
+  "patch_validation": {},
+  "test_passed": null,
+  "ci_status": null,
+  "pr_meta": null,
+  "cancelled": false,
+  "duration_ms": 3558
+}

@@ -1,0 +1,51 @@
+python/cpython#159122 deterministic: verdict=escalate risk=10 run=3b89b37a11dd
+ERROR python/cpython#159122 live attempt 1: IncompleteRead(2372 bytes read, 3262 more expected)
+python/cpython#159122 live: verdict=escalate risk=50 run=9ff8a197e944
+ERROR python/cpython#158608 deterministic attempt 1: IncompleteRead(2372 bytes read, 1506 more expected)
+ERROR python/cpython#158608 deterministic attempt 2: IncompleteRead(2372 bytes read, 1506 more expected)
+python/cpython#158608 deterministic: verdict=escalate risk=10 run=f108ec3c6db9
+python/cpython#158608 live: verdict=escalate risk=50 run=5d0afa78d0b6
+ERROR python/cpython#146064 deterministic attempt 1: IncompleteRead(0 bytes read, 3356 more expected)
+python/cpython#146064 deterministic: verdict=escalate risk=10 run=051dc3a7c2fe
+python/cpython#146064 live: verdict=escalate risk=50 run=e1e7b6df3446
+nodejs/node#66614 deterministic: verdict=escalate risk=10 run=3d986dee938d
+ERROR nodejs/node#66614 live attempt 1: IncompleteRead(2372 bytes read, 3150 more expected)
+ERROR nodejs/node#66614 live attempt 2: Remote end closed connection without response
+nodejs/node#66614 live: verdict=escalate risk=50 run=4d210c583fd4
+nodejs/node#62530 deterministic: verdict=escalate risk=55 run=5192f1bbb78e
+nodejs/node#62530 live: verdict=escalate risk=95 run=7ba12e255456
+django/django#22333 deterministic: verdict=escalate risk=10 run=95df390ea9b9
+ERROR django/django#22333 live attempt 1: IncompleteRead(2372 bytes read, 3082 more expected)
+django/django#22333 live: verdict=escalate risk=50 run=2e817edbe31e
+psf/requests#6667 deterministic: verdict=escalate risk=10 run=4dfe5ef367a4
+ERROR psf/requests#6667 live attempt 1: IncompleteRead(5930 bytes read, 2241 more expected)
+psf/requests#6667 live: verdict=escalate risk=50 run=1199fb11e4e1
+nodejs/node#66459 deterministic: verdict=escalate risk=55 run=d2580738a2ce
+ERROR nodejs/node#66459 live attempt 1: Remote end closed connection without response
+nodejs/node#66459 live: verdict=escalate risk=55 run=ac436d42ea3e
+django/django#22332 deterministic: verdict=escalate risk=10 run=e733e041f7c4
+django/django#22332 live: verdict=escalate risk=50 run=f721f5cff43e
+python/cpython#160298 deterministic: verdict=escalate risk=10 run=f890da788313
+python/cpython#160298 live: verdict=escalate risk=50 run=963486d63754
+ERROR python/cpython#160301 deterministic attempt 1: Remote end closed connection without response
+python/cpython#160301 deterministic: verdict=escalate risk=10 run=45acd109e812
+python/cpython#160301 live: verdict=escalate risk=50 run=a0ce0b5dea85
+python/cpython#158504 deterministic: verdict=escalate risk=10 run=d23b525dc1d4
+python/cpython#158504 live: verdict=escalate risk=50 run=e0d878d1c0fc
+ERROR python/cpython#161793 deterministic attempt 1: Remote end closed connection without response
+python/cpython#161793 deterministic: verdict=escalate risk=10 run=e51d5a52385b
+python/cpython#161793 live: verdict=escalate risk=50 run=0e8844de76c9
+
+--- RERUNS for nodejs/node#66459 (6 Des 2026 ~23:12-23:15 WIB) ---
+First-pass live run ac436d42ea3e: llm_review ran=false — Gemini 503 on BOTH
+flash-lite and fallback 3.8-flash (high demand). No review happened.
+Deterministic re-run (after template-literal fix deployed, HEAD fd1a899):
+ERROR deterministic attempt 1: IncompleteRead(2372 bytes read, 1364 more expected)
+deterministic: verdict=escalate risk=10 run=ef28626028eb signals=['non_trivial_code_change']
+  -> syntax_error GONE live: fix verified in production.
+Live re-run, round 1 (3 attempts): IncompleteRead x3 -> FAILED live
+Live re-run, round 2 (after 45 s pause):
+ERROR live retry attempt 1: IncompleteRead(2372 bytes read, 2978 more expected)
+ERROR live retry attempt 2: IncompleteRead(2372 bytes read, 3104 more expected)
+live rerun: verdict=escalate risk=50 run=30c51fcdea71 llm_ran=True kind=logic sev=low
+  findings: [] [] [] — no catch (see evidence doc).

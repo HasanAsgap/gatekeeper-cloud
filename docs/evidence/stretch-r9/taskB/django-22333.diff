@@ -1,0 +1,67 @@
+diff --git a/django/contrib/admin/views/main.py b/django/contrib/admin/views/main.py
+index 3a43b5460893..efd33e5fad85 100644
+--- a/django/contrib/admin/views/main.py
++++ b/django/contrib/admin/views/main.py
+@@ -529,7 +529,16 @@ def apply_select_related(self, qs):
+             return qs.select_related()
+ 
+         if self.list_select_related is False:
+-            if fields := self.get_select_related_fields():
++            fields = self.get_select_related_fields()
++            if fields and (select_mask := qs.query.get_select_mask()):
++                # Leave deferred fields to load on access.
++                deferred_fields = {
++                    field.name
++                    for field in qs.model._meta.concrete_fields
++                    if field not in select_mask
++                }
++                fields = [field for field in fields if field not in deferred_fields]
++            if fields:
+                 return qs.select_related(*fields)
+ 
+         if self.list_select_related:
+diff --git a/docs/releases/6.1.4.txt b/docs/releases/6.1.4.txt
+index 6ea1f8c2d123..8d5eed655778 100644
+--- a/docs/releases/6.1.4.txt
++++ b/docs/releases/6.1.4.txt
+@@ -35,3 +35,8 @@ Bugfixes
+   :attr:`.Options.ordering` referenced related fields (:ticket:`37505`).
+ 
+ * Added compatibility with :pypi:`pylibmc` 1.8.0 (:ticket:`37529`).
++
++* Fixed a regression in Django 6.1 where the admin changelist raised a
++  :exc:`~django.core.exceptions.FieldError` when automatic ``select_related()``
++  included a foreign key deferred by the model admin's queryset
++  (:ticket:`37536`).
+diff --git a/tests/admin_changelist/tests.py b/tests/admin_changelist/tests.py
+index d0f339696d4a..1a4fbb4f1dd3 100644
+--- a/tests/admin_changelist/tests.py
++++ b/tests/admin_changelist/tests.py
+@@ -156,6 +156,27 @@ class OrderedByFBandAdmin(admin.ModelAdmin):
+         cl = m.get_changelist_instance(request)
+         self.assertEqual(cl.get_ordering_field_columns(), {3: "asc", 2: "asc"})
+ 
++    def test_list_display_deferred_foreign_key(self):
++        class DeferredGrandChildAdmin(admin.ModelAdmin):
++            list_display = ["name", "parent", "sibling"]
++
++            def get_queryset(self, request):
++                return super().get_queryset(request).only("name", "sibling")
++
++        parent = Parent.objects.create(name="Mary")
++        child = Child.objects.create(name="Danielle", parent=parent)
++        jane = GrandChild.objects.create(name="Jane", parent=child)
++        GrandChild.objects.create(name="John", parent=child, sibling=jane)
++        model_admin = DeferredGrandChildAdmin(GrandChild, custom_site)
++        request = self._mocked_authenticated_request("/grandchild/", self.superuser)
++        # The changelist query joins sibling. Accessing the deferred parent
++        # field requires one extra query to load parent_id and another to fetch
++        # the Child object "Danielle".
++        with self.assertNumQueries(3):
++            response = model_admin.changelist_view(request)
++        self.assertContains(response, "Jane")
++        self.assertContains(response, str(child))
++
+     def test_select_related_preserved(self):
+         """
+         Regression test for #10348: ChangeList.get_queryset() shouldn't

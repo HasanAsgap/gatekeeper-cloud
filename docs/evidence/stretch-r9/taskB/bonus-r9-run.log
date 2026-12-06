@@ -1,0 +1,20 @@
+Bonus ronde 9 — kontrol requests#6667 vs model reviewer Gemini yang LEBIH KUAT
+Tanggal: 6 Des 2026 (~23:00 WIB). Metode: bonus-6667.py + bonus-6667-prompt.txt
+dari repo (stretch-r8/taskB), prompt reviewer sama, diff requests#6667.
+Helper: ~/workspace/custom-connectors/custom.gemini/bin/gemini.py generate.
+
+- gemini-2.5-pro (via bonus-6667.py, prompt penuh):
+  returncode 1 — urllib.error.HTTPError: HTTP Error 404: Not Found
+  (model tidak dilayani untuk key ini; sama seperti ronde 8).
+- gemini-3.1-pro-preview (via bonus-6667.py, prompt penuh, lalu hello test):
+  returncode 1 — HTTP Error 429: Too Many Requests (kuota preview habis).
+  HARI INI JUGA: hello test langsung ke model yang sama -> HTTP 429.
+- ATURAN HARD-STOP 429: setelah 429, TIDAK ada lagi pemanggilan Gemini.
+  gemini-pro-latest TIDAK DICOBA ronde ini (sama seperti ronde 8, kuota
+  pro-preview masih habis; mencoba model ketiga setelah 429 dilarang).
+- Status: TIDAK TERSELESAIKAN — tidak ada model kuat yang menjalankan
+  review #6667 ronde 9. Bukan tidak ada akses: key hidup (2.5-pro 404
+  membuktikan key valid; 404 = model tidak dilayani, bukan key mati).
+- Tindak lanjut: coba lagi saat kuota pulih (3.1-pro-preview /
+  pro-latest), dengan bonus-6667.py + bonus-6667-prompt.txt yang sama.
+  Isi API key TIDAK PERNAH ditampilkan/dicetak di mana pun.
