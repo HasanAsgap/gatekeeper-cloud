@@ -254,13 +254,14 @@ class Orchestrator:
                             f"READ_FILE allowed — {len(repo_context_text)} chars of "
                             "hunk-centred base context for LLM reviewer",
                         )
-                    # On-demand fetch (Argon round-5): for live GitHub PR
-                    # runs, the reviewer may request ONE other file from the
-                    # SAME repository via the Contents API — still bounded to
-                    # one file, one extra round, same RPM budget. The fetcher
-                    # is repo-scoped by construction (URL built from the PR's
-                    # own owner/repo/base_sha); traversal, absolute, and
-                    # non-code paths are refused before any network call.
+                    # On-demand fetch (Argon round-5, cap raised to 3 files
+                    # in ronde 19): for live GitHub PR runs, the reviewer may
+                    # request up to THREE other files from the SAME repository
+                    # via the Contents API — still bounded to three files, one
+                    # extra round, same RPM budget. The fetcher is repo-scoped
+                    # by construction (URL built from the PR's own
+                    # owner/repo/base_sha); traversal, absolute, and non-code
+                    # paths are refused before any network call.
                     # Fixture runs carry no repo_meta, so they keep the
                     # previous bundle-only behaviour.
                     repo_fetcher = None
