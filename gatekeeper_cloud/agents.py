@@ -123,22 +123,39 @@ def _is_comment_line(line: str, ext: str) -> bool:
 
 
 def _strip_c_comments_and_strings(
-    line: str, in_quote: str | None = None
-) -> tuple[str, str | None]:
-    """Strip string literals and // comments for brace-language bracket checks.
+    line: str, in_quote: str | None = None, in_block: bool = False
+) -> tuple[str, str | None, bool]:
+    """Strip string literals, // comments, and /* */ block comments for
+    brace-language bracket checks.
 
-    Returns (cleaned_line, quote_open_at_end_of_line). Only a backtick
-    template literal may span lines, so only its state carries to the next
-    line; ' and " quotes reset at each line end. Without the carry-over,
-    a multi-line template literal's closing backtick swallowed the real
-    closers on its line and faked bracket errors (nodejs#66459, ronde 9:
-    a valid new test file flagged "unmatched closing '}'")."""
+    Returns (cleaned_line, quote_open_at_end_of_line, in_block_comment).
+    Only a backtick template literal may span lines, so only its state
+    carries to the next line; ' and " quotes reset at each line end.
+    A /* */ block comment ALSO spans lines, so its state carries too —
+    without it, ASCII art inside a block comment (curl#23431, ronde 19:
+    ``| (__|`` in a /* */ header, unbalanced parens by design) was
+    scanned as code and faked "unmatched closing ')'" on valid merged
+    code. Without the carry-over, a multi-line template literal's
+    closing backtick swallowed the real closers on its line and faked
+    bracket errors (nodejs#66459, ronde 9: a valid new test file
+    flagged "unmatched closing '}'"). An unterminated block comment
+    counts as a comment to end of text."""
     out: list[str] = []
     i = 0
     n = len(line)
     in_q = in_quote
+    in_b = in_block
     while i < n:
         ch = line[i]
+        if in_b:
+            # Inside /* */: everything is comment until */ (quotes and
+            # // inside are inert text, not delimiters).
+            if ch == "*" and i + 1 < n and line[i + 1] == "/":
+                in_b = False
+                i += 2
+                continue
+            i += 1
+            continue
         if in_q:
             if ch == "\\" and i + 1 < n:
                 i += 2
@@ -149,6 +166,10 @@ def _strip_c_comments_and_strings(
             continue
         if ch == "/" and i + 1 < n and line[i + 1] == "/":
             break
+        if ch == "/" and i + 1 < n and line[i + 1] == "*":
+            in_b = True
+            i += 2
+            continue
         if ch in ("'", '"', "`"):
             # An apostrophe inside a word (e.g. "subclass's" in a C comment)
             # is not a string delimiter: treating it as one swallowed the
@@ -163,7 +184,7 @@ def _strip_c_comments_and_strings(
             continue
         out.append(ch)
         i += 1
-    return "".join(out), (in_q if in_q == "`" else None)
+    return "".join(out), (in_q if in_q == "`" else None), in_b
 
 
 def _multiline_string_line_ranges(snippet: str) -> set[int]:
@@ -354,8 +375,9 @@ def _check_file_syntax(path: str, ext: str, added_lines: list[str], is_new: bool
     stack: list[str] = []
     check_braces = is_new
     in_quote: str | None = None  # backtick template state carries across lines
+    in_block = False  # /* */ block-comment state carries across lines (ronde 19)
     for raw in added_lines:
-        cleaned, in_quote = _strip_c_comments_and_strings(raw, in_quote)
+        cleaned, in_quote, in_block = _strip_c_comments_and_strings(raw, in_quote, in_block)
         for ch in cleaned:
             if ch in ("(", "[") or (check_braces and ch == "{"):
                 stack.append(ch)

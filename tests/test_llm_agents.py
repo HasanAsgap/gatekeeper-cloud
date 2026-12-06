@@ -841,3 +841,71 @@ def test_js_multiline_template_literal_is_not_syntax_error():
     )
     result = Orchestrator().run(PRInput(title="deps,lib,tools: remove jitless and lite modes", diff=diff, source="test"))
     assert "syntax_error" not in result.signals
+
+
+def test_c_block_comment_ascii_art_is_not_syntax_error():
+    """Ronde 19 (curl#23431): ASCII art inside a /* */ block comment
+    (``| (__|`` / ``|_) |`` — unbalanced parens by design) must not
+    produce syntax_error. The old per-line stripper never tracked
+    multi-line block comments, so a lone ')' in the art faked
+    "unmatched closing ')'" on valid merged code (3x in curl#23431)."""
+    from gatekeeper_cloud.messages import PRInput
+    from gatekeeper_cloud.orchestrator import Orchestrator
+
+    diff = (
+        "diff --git a/tests/libtest/lib3235.c b/tests/libtest/lib3235.c\n--- /dev/null\n+++ b/tests/libtest/lib3235.c\n"
+        "@@ -0,0 +1,12 @@\n"
+        "+/***************************************************************************\n"
+        "+ *                                  _   _ ____  _\n"
+        "+ *  Project                     ___| | | |  _ \\| |\n"
+        "+ *                             / __| | | | |_) | |\n"
+        "+ *                            | (__| |_| |  _ <| |___\n"
+        "+ *                             \\___|\\___/|_| \\_\\_____|\n"
+        "+ *\n"
+        "+ * Copyright (C) Daniel Stenberg, <daniel@haxx.se>, et al.\n"
+        "+ */\n"
+        "+#include <stdio.h>\n"
+        "+\n"
+        "+int main(void) {\n"
+        "+  printf(\"ok\\n\");\n"
+        "+  return 0;\n"
+        "+}\n"
+    )
+    result = Orchestrator().run(PRInput(title="curl#23431: ASCII art header", diff=diff, source="test"))
+    assert "syntax_error" not in result.signals
+
+
+def test_c_block_comment_lone_closer_is_not_syntax_error():
+    """Ronde 19: a lone ')' inside a multi-line /* */ comment in an
+    existing file must not flag — only closers in real code count."""
+    from gatekeeper_cloud.messages import PRInput
+    from gatekeeper_cloud.orchestrator import Orchestrator
+
+    diff = (
+        "diff --git a/lib/foo.c b/lib/foo.c\n--- a/lib/foo.c\n+++ b/lib/foo.c\n"
+        "@@ -1,3 +1,7 @@\n"
+        " int f(void) {\n"
+        "+  /* note: the old call looked like foo(x) but the\n"
+        "+     replacement drops the trailing ) on purpose */\n"
+        "+  return bar(1);\n"
+        " }\n"
+    )
+    result = Orchestrator().run(PRInput(title="comment with lone closer", diff=diff, source="test"))
+    assert "syntax_error" not in result.signals
+
+
+def test_c_block_comment_opener_inside_string_is_not_a_comment():
+    """Ronde 19: '/*' inside a string literal must NOT start a block
+    comment — a real unmatched closer after it must still be flagged,
+    proving the fix does not blind the checker."""
+    from gatekeeper_cloud.messages import PRInput
+    from gatekeeper_cloud.orchestrator import Orchestrator
+
+    diff = (
+        "diff --git a/test/bad.c b/test/bad.c\n--- /dev/null\n+++ b/test/bad.c\n"
+        "@@ -0,0 +1,2 @@\n"
+        '+const char *s = "/*";\n'
+        "+}\n"
+    )
+    result = Orchestrator().run(PRInput(title="string holding /* then stray }", diff=diff, source="test"))
+    assert "syntax_error" in result.signals
