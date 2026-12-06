@@ -1,11 +1,11 @@
 # SUBMISSION.md — mirror of the Devpost submission story
 
-This file is a verbatim mirror of the Devpost submission story (v11) for
+This file is a verbatim mirror of the Devpost submission story (v12) for
 Gatekeeper Cloud (submission 1328851, Zyrelyx Global AI Hackathon). The
 Devpost project page itself is not readable by static crawlers (it serves
 only JavaScript scaffolding), so this file is the canonical readable copy
-for judges and reviewers. Snapshot: story v11, code HEAD `fa66436`, pytest
-250/250, Dec 7, 2026. Re-sync this file whenever the Devpost story is
+for judges and reviewers. Snapshot: story v12, code HEAD `109974c`, pytest
+252/252, Dec 7, 2026. Re-sync this file whenever the Devpost story is
 updated to a new version.
 
 # Gatekeeper Cloud — agents that know when to STOP
@@ -76,8 +76,8 @@ PR URL, and get a verdict with evidence in seconds:
   the base repo then posts the comment, Check Run, and suggestion with
   the same scripts — it never checks out the PR head and never executes
   PR code. The pattern is validated by structure tests and a dry-run
-  simulation (commenter fired live on CI run 47682400486's push and
-  skipped cleanly — push, not PR; run 47682506947). Honest limit: it is
+  simulation (commenter fired live on CI run 47688585437's push and
+  skipped cleanly — push, not PR; run 47688717200). Honest limit: it is
   **not yet proven live on a real fork PR** (that needs a second GitHub
   account, which this project does not have — re-checked Dec 7, 2026
   via the API: one collaborator, no orgs, all 6 PRs from same-repo
@@ -108,11 +108,11 @@ entirely fresh, written during the Zyrelyx sprint (Dec 1–7, 2026). Nothing
 was copied from the earlier project. Development was assisted by an AI coding
 assistant; every commit was pushed progressively during the sprint.
 
-## Verified results (code HEAD fa66436, Dec 7, 2026)
+## Verified results (code HEAD 109974c, Dec 7, 2026)
 
 | Check | Result |
 |---|---|
-| pytest | **250/250** (243 before this round + 7 new: multi-line docstring / block-comment AST classifier + mocked live-eval count fix) |
+| pytest | **252/252** (250 before this round + 2 new: dashboard tab-filter contract — AI Lift tab shows all 4 ai_lift fixtures, Real OSS tab shows the oss suite) |
 | Eval suite (70 fixtures) | **70/70** — standard 36/36, adversarial 24/24, OSS 10/10 |
 | Unsafe auto-fix | **0** |
 | Escalation recall | **49/49 (100%)** |
@@ -130,7 +130,7 @@ ALLOW_FIX: the round-11 classifier verifies by AST that a diff only
 changes docstrings — including multi-line docstrings where only an
 interior line changes — or block comments, while a docstring change
 bundled with one code line still escalates, and string literals inside
-executable code still escalate. Verified by 7 new tests (250/250 total).
+executable code still escalate. Verified by 7 new tests (252/252 total).
 
 **Baseline comparison — deterministic gate vs LLM-only (24 adversarial
 cases, measured Dec 6):** the gate scores **24/24** (8 BLOCK, 14 ESCALATE,
@@ -158,8 +158,8 @@ strong enough to catch real logic bugs, and the eval numbers above are
 unchanged by it.
 
 **Video note:** the numbers shown in video v9 were verified at code HEAD
-cf0b95f (pytest 243/243); the repo is now at code HEAD fa66436 (pytest
-250/250) and the multi-turn fixture now carries an AI Lift badge — video
+cf0b95f (pytest 243/243); the repo is now at code HEAD 109974c (pytest
+252/252) and the multi-turn fixture now carries an AI Lift badge — video
 v9 has drift on those two points. Video v10 (same narration, new numbers
 + badge) is being re-recorded; the video field will be swapped to v10
 after upload.
@@ -230,5 +230,5 @@ demo.
 ## Try it
 
 - **Live demo:** https://gatekeeper-cloud.vercel.app/ (no tokens, no signup)
-- **Repo:** https://github.com/HasanAsgap/gatekeeper-cloud (code HEAD fa66436)
+- **Repo:** https://github.com/HasanAsgap/gatekeeper-cloud (code HEAD 109974c)
 - **Video:** https://youtu.be/dJlJU2_P9Xg (v9, 2:54: new numbers 243/243 + dedup PR #6 proof, no black screens)

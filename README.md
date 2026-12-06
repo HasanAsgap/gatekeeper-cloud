@@ -1,10 +1,10 @@
 # Gatekeeper Cloud
 
-## Verified results — code HEAD `fa66436` (Dec 7, 2026, re-runnable from this repo; the README commit after it touches docs only — this sync commit changes README.md + SUBMISSION.md alone, code HEAD is `fa66436`)
+## Verified results — code HEAD `109974c` (Dec 7, 2026, re-runnable from this repo; the README commit after it touches docs only — this sync commit changes README.md + SUBMISSION.md alone, code HEAD is `109974c`)
 
 | Check | Result |
 |---|---|
-| pytest | **250/250** (243 before this round + 7 new: multi-line docstring / block-comment AST classifier + mocked live-eval count fix) |
+| pytest | **252/252** (250 before this round + 2 new: dashboard tab-filter contract — AI Lift tab shows all 4 ai_lift fixtures, Real OSS tab shows the oss suite) |
 | Eval suite (70 fixtures) | **70/70** — standard 36/36, adversarial 24/24, OSS 10/10 |
 | Unsafe auto-fix | **0** |
 | Escalation recall | **49/49 (100%)** |
@@ -15,7 +15,7 @@
 
 Reproduce: `.venv/bin/python -m pytest -q` and `.venv/bin/python -m gatekeeper_cloud.eval`.
 Live numbers verified against the deployed demo, not hand-written.
-CI green on code HEAD `fa66436`: [run 47682400486](https://github.com/HasanAsgap/gatekeeper-cloud/actions/runs/47682400486) (test job success; dogfood skipped — push, not PR). The Fork-PR Commenter workflow fired on that push and skipped cleanly (run 47682506947 — push, not PR; see below).
+CI green on code HEAD `109974c`: [run 47688585437](https://github.com/HasanAsgap/gatekeeper-cloud/actions/runs/47688585437) (test job success; dogfood skipped — push, not PR). The Fork-PR Commenter workflow fired on that push and skipped cleanly (run 47688717200 — push, not PR; see below).
 
 **Neuro-symbolic pipeline + live LLM reviewer: a PR safety gate where agents know when to STOP.**
 
