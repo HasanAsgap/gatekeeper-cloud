@@ -471,15 +471,19 @@ function renderTabs(){
   document.getElementById('tabs').innerHTML = TABS.map(([k,label]) =>
     `<button class="${k===activeTab?'active':''}" onclick="setTab('${k}')">${label}</button>`).join('');
 }
-function setTab(k){ activeTab = k; renderTabs(); renderFixtures(); }
+function setTab(k){ activeTab = k; renderTabs(); renderFixtures(); renderAiLift(); }
 // Tab filter: the AI Lift ⚡ tab shows every fixture flagged ai_lift (their
 // category is not 'ai-lift' for all of them — ai-multiturn-auth-check is
 // category 'multiturn'), and the Real OSS tab shows the 'oss' suite
 // (category is never 'oss' — OSS fixtures carry category safe/risky/
-// ambiguous). Every other tab filters by category; All shows everything.
+// ambiguous). Every other tab filters by category.
+// Dedupe (r19): the AI Lift banner above the tabs already renders all
+// ai_lift fixtures, so All excludes them (they live in the banner), and the
+// banner hides itself on the AI Lift tab (the list shows them there). No
+// fixture is ever rendered twice in one view.
 function renderFixtures(){
   const list = allFixtures.filter(f =>
-    activeTab==='all' ? true :
+    activeTab==='all' ? !f.ai_lift :
     activeTab==='ai-lift' ? f.ai_lift :
     activeTab==='oss' ? f.suite==='oss' :
     f.category===activeTab);
@@ -503,7 +507,9 @@ async function loadFixtures(){
 function renderAiLift(){
   const lift = allFixtures.filter(f => f.ai_lift);
   const box = document.getElementById('ai-lift');
-  if(!lift.length){ box.innerHTML=''; return; }
+  // Dedupe (r19): on the AI Lift tab the list already shows these
+  // fixtures — hide the banner there so no card renders twice.
+  if(!lift.length || activeTab==='ai-lift'){ box.innerHTML=''; return; }
   box.innerHTML =
     `<div class="lift-banner"><h3 style="margin:.2rem 0">⚡ Neuro-Symbolic AI Lift — what the AI adds</h3>
      <small>Static rules alone cannot safely decide these cases — one slips
