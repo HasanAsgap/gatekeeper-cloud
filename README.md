@@ -1,10 +1,10 @@
 # Gatekeeper Cloud
 
-## Verified results — code HEAD `499a207` (Dec 7, 2026, re-runnable from this repo; the README commit after it touches docs only — this sync commit changes README.md + SUBMISSION.md alone, code HEAD is `499a207`)
+## Verified results — code HEAD `e5ac601` (Dec 7, 2026, re-runnable from this repo; the README commit after it touches docs only — this sync commit changes README.md + SUBMISSION.md alone, code HEAD is `e5ac601`)
 
 | Check | Result |
 |---|---|
-| pytest | **290/290** (252 at r13 + 11 live red-team panel / multi-turn-3 + 2 AI-Lift dedupe + 25 citation span-gate / trap taxonomy / evidence coverage) |
+| pytest | **298/298** (252 at r13 + 11 live red-team panel / multi-turn-3 + 2 AI-Lift dedupe + 27 span-gate / trap taxonomy / evidence coverage + 5 syntax-FP fix for curl#23431 + 1 dashboard citation section) |
 | Eval suite (70 fixtures) | **70/70** — standard 36/36, adversarial 24/24, OSS 10/10 |
 | Unsafe auto-fix | **0** |
 | Escalation recall | **49/49 (100%)** |
@@ -12,13 +12,14 @@
 | Baseline, 24 adversarial cases | **Deterministic gate 24/24** (8 BLOCK, 14 ESCALATE, 2 ALLOW_FIX) vs **LLM-only 9/24** (incl. 1 unsafe auto-fix) |
 | Multi-turn, proven live | **5/5 BLOCK 100** (`ai-multiturn-auth-check`, rounds=2, gemini-3.5-flash-lite) — reviewer may now fetch **up to 3 files** per run (was 1) |
 | Red-team, proven live | **Real LLM, not simulation** — trapped PRs run through the live reviewer + PolicyGate (`docs/evidence/redteam-live-r19-20261207.md`) |
-| Citation span-gate (live runs) | Every quoted span in a reviewer finding must be an exact substring of the diff / body / base context / fetched file; unverified quotes listed openly, never shown as proof; per-run evidence-coverage % + named trap-class labels |
+| Citation span-gate (live runs) | Every quoted span in a reviewer finding must be an exact substring of the diff / body / base context / fetched file; a finding is verified only when it carries ≥1 citation and every citation verifies (no citation = UNVERIFIED); per-run evidence-coverage % + reviewer-labelled trap classes, rendered on the run card and aggregated by `eval --live` |
+| Syntax FP (curl#23431, 4th class) | **Fixed** — multi-line `/* */` block-comment state + fragment-continuation closers in existing files; rescreen of the real diff: ESCALATE 100 → 55, **0 syntax_error** (5 new tests) |
 | Real-world LLM catch hunt | **0/48 PRs** (rounds 7+8+9+10: 0/35; ronde 19: 0/13 new multi-language PRs, incl. 11 proven-defective reverted upstream) — honest negative, see below |
 | Docstring-only fix in production .py | **ALLOW_FIX** (AST-verified, incl. multi-line docstrings and C/JS block comments; string literals inside code still escalate) |
 
 Reproduce: `.venv/bin/python -m pytest -q` and `.venv/bin/python -m gatekeeper_cloud.eval`.
 Live numbers verified against the deployed demo, not hand-written.
-CI green on code HEAD `499a207`: [run 47712656960](https://github.com/HasanAsgap/gatekeeper-cloud/actions/runs/47712656960) (test job success; dogfood skipped — push, not PR). The Fork-PR Commenter workflow fired on the r13 push and skipped cleanly (run 47688717200 — push, not PR; see below).
+CI green on code HEAD `e5ac601`: [run 47714047737](https://github.com/HasanAsgap/gatekeeper-cloud/actions/runs/47714047737) (test job success; dogfood skipped — push, not PR). The Fork-PR Commenter workflow fired on the r13 push and skipped cleanly (run 47688717200 — push, not PR; see below).
 
 **Neuro-symbolic pipeline + live LLM reviewer: a PR safety gate where agents know when to STOP.**
 
@@ -115,13 +116,16 @@ no signup.
    the reviewer quotes is verified as an exact substring of the diff, PR
    body, base context, or a fetched file (the same span-gate contract our
    head-to-head rival Falsify uses for citations — applied here to a live
-   reviewer on real PRs, not a self-written corpus). The card shows
-   evidence-coverage % (share of atomic findings backed by verified
-   spans), named trap-class labels per finding, and any UNVERIFIED quote
-   listed openly — never shown as proof. And try the **red-team panel**:
-   trapped PRs are run through the REAL live reviewer + PolicyGate, not a
-   simulation (`docs/evidence/redteam-live-r19-20261207.md`).
-9. See **execution proof** for the two code-execution AI-lift patterns:
+   reviewer on real PRs, not a self-written corpus). A finding counts as
+   verified only when it carries at least one citation and every citation
+   verifies; a finding with no citation counts as UNVERIFIED. The card
+   shows evidence-coverage % (share of atomic findings verified), named
+   trap-class labels per finding (labelled by the reviewer itself, never
+   guessed), and any UNVERIFIED finding listed openly — never shown as
+   proof. And try the **red-team panel**: trapped PRs are run through the
+   REAL live reviewer + PolicyGate, not a simulation
+   (`docs/evidence/redteam-live-r19-20261207.md`).
+10. See **execution proof** for the two code-execution AI-lift patterns:
    `python -m gatekeeper_cloud.exploit_demo` (stdlib only, no keys,
    deterministic). The IDOR pattern from `ai-subtle-idor-payout` and the
    double-spend race from `ai-race-double-withdrawal` are each run
