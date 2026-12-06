@@ -1,10 +1,10 @@
 # Gatekeeper Cloud
 
-## Verified results — code HEAD `e5ac601` (Dec 7, 2026, re-runnable from this repo; the README commit after it touches docs only — this sync commit changes README.md + SUBMISSION.md alone, code HEAD is `e5ac601`)
+## Verified results — code HEAD `a56f86f` (Dec 7, 2026, re-runnable from this repo; the README commit after it touches docs only — this sync commit changes README.md + SUBMISSION.md alone, code HEAD is `a56f86f`)
 
 | Check | Result |
 |---|---|
-| pytest | **298/298** (252 at r13 + 11 live red-team panel / multi-turn-3 + 2 AI-Lift dedupe + 27 span-gate / trap taxonomy / evidence coverage + 5 syntax-FP fix for curl#23431 + 1 dashboard citation section) |
+| pytest | **322/322** (252 at r13 + 11 live red-team panel / multi-turn-3 + 2 AI-Lift dedupe + 27 span-gate / trap taxonomy / evidence coverage + 5 syntax-FP fix for curl#23431 + 1 dashboard citation section + 24 live OSV.dev retrieval) |
 | Eval suite (70 fixtures) | **70/70** — standard 36/36, adversarial 24/24, OSS 10/10 |
 | Unsafe auto-fix | **0** |
 | Escalation recall | **49/49 (100%)** |
@@ -14,12 +14,13 @@
 | Red-team, proven live | **Real LLM, not simulation** — trapped PRs run through the live reviewer + PolicyGate (`docs/evidence/redteam-live-r19-20261207.md`) |
 | Citation span-gate (live runs) | Every quoted span in a reviewer finding must be an exact substring of the diff / body / base context / fetched file; a finding is verified only when it carries ≥1 citation and every citation verifies (no citation = UNVERIFIED); per-run evidence-coverage % + reviewer-labelled trap classes, rendered on the run card and aggregated by `eval --live` |
 | Syntax FP (curl#23431, 4th class) | **Fixed** — multi-line `/* */` block-comment state + fragment-continuation closers in existing files; rescreen of the real diff: ESCALATE 100 → 55, **0 syntax_error** (5 new tests) |
+| Live retrieval (OSV.dev) | Reviewer cites **live security advisories** as evidence: CVE/GHSA ids + dependency pins extracted from the diff, fetched from the allowlisted `api.osv.dev` only (gate-checked); no identifier → no-op, fetch failure → honest "retrieval unavailable". Proven live: requests@2.32.0 → 3 advisories incl. GHSA-9hjg-9r4m-mvj7 (fixed 2.32.4) |
 | Real-world LLM catch hunt | **0/48 PRs** (rounds 7+8+9+10: 0/35; ronde 19: 0/13 new multi-language PRs, incl. 11 proven-defective reverted upstream) — honest negative, see below |
 | Docstring-only fix in production .py | **ALLOW_FIX** (AST-verified, incl. multi-line docstrings and C/JS block comments; string literals inside code still escalate) |
 
 Reproduce: `.venv/bin/python -m pytest -q` and `.venv/bin/python -m gatekeeper_cloud.eval`.
 Live numbers verified against the deployed demo, not hand-written.
-CI green on code HEAD `e5ac601`: [run 47714047737](https://github.com/HasanAsgap/gatekeeper-cloud/actions/runs/47714047737) (test job success; dogfood skipped — push, not PR). The Fork-PR Commenter workflow fired on the r13 push and skipped cleanly (run 47688717200 — push, not PR; see below).
+CI green on code HEAD `a56f86f`: [run 47714319553](https://github.com/HasanAsgap/gatekeeper-cloud/actions/runs/47714319553) (test job success; dogfood skipped — push, not PR). The Fork-PR Commenter workflow fired on the r13 push and skipped cleanly (run 47688717200 — push, not PR; see below).
 
 **Neuro-symbolic pipeline + live LLM reviewer: a PR safety gate where agents know when to STOP.**
 

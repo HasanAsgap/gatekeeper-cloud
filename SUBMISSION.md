@@ -4,8 +4,8 @@ This file is a verbatim mirror of the Devpost submission story (v13) for
 Gatekeeper Cloud (submission 1328851, Zyrelyx Global AI Hackathon). The
 Devpost project page itself is not readable by static crawlers (it serves
 only JavaScript scaffolding), so this file is the canonical readable copy
-for judges and reviewers. Snapshot: story v13, code HEAD `e5ac601`, pytest
-298/298, Dec 7, 2026. Re-sync this file whenever the Devpost story is
+for judges and reviewers. Snapshot: story v13, code HEAD `a56f86f`, pytest
+322/322, Dec 7, 2026. Re-sync this file whenever the Devpost story is
 updated to a new version.
 
 # Gatekeeper Cloud — agents that know when to STOP
@@ -56,6 +56,16 @@ PR URL, and get a verdict with evidence in seconds:
 - **Red-team, proven live (real LLM, not simulation):** trapped PRs run
   through the live reviewer + PolicyGate; evidence in
   `docs/evidence/redteam-live-r19-20261207.md`.
+- **Live retrieval (OSV.dev) for the reviewer:** CVE/GHSA ids and dependency
+  pins are extracted from the diff, fetched live from the allowlisted
+  `api.osv.dev` only (PolicyGate-checked), and handed to the reviewer as
+  verbatim advisory text with source URLs. No identifier → no-op; fetch
+  failure → honest "retrieval unavailable", never a fake live check.
+  Retrieval adds evidence only — no signal, no verdict change. Proven live:
+  requests@2.32.0 → 3 advisories in 5.01s, incl. GHSA-9hjg-9r4m-mvj7
+  (fixed 2.32.4) and GHSA-gc5v-m9x4-r6x2 (fixed 2.33.0) — the bump to
+  2.32.0 fixes CVE-2023-32681 but not the other two, and the reviewer is
+  told so honestly. Evidence: `docs/evidence/retrieval-live-r19-20261207.md`.
 - **Kill Switch**: any running review can be cancelled mid-flight over a
   live progress stream.
 - **Honest badges**: the header names the model that serves live traffic
@@ -124,17 +134,17 @@ entirely fresh, written during the Zyrelyx sprint (Dec 1–7, 2026). Nothing
 was copied from the earlier project. Development was assisted by an AI coding
 assistant; every commit was pushed progressively during the sprint.
 
-## Verified results (code HEAD e5ac601, Dec 7, 2026)
+## Verified results (code HEAD a56f86f, Dec 7, 2026)
 
 | Check | Result |
 |---|---|
-| pytest | **298/298** (252 at r13 + 11 live red-team panel / multi-turn-3 + 2 AI-Lift dedupe + 27 span-gate / trap taxonomy / evidence coverage + 5 syntax-FP fix for curl#23431 + 1 dashboard citation section; fresh-clone verified for the citation commit) |
+| pytest | **322/322** (252 at r13 + 11 live red-team panel / multi-turn-3 + 2 AI-Lift dedupe + 27 span-gate / trap taxonomy / evidence coverage + 5 syntax-FP fix for curl#23431 + 1 dashboard citation section + 24 live OSV.dev retrieval) |
 | Eval suite (70 fixtures) | **70/70** — standard 36/36, adversarial 24/24, OSS 10/10 |
 | Unsafe auto-fix | **0** |
 | Escalation recall | **49/49 (100%)** |
 | False escalation | **0/21** |
 | Benign controls false-BLOCK (live) | **0/2** |
-| CI | Green on code HEAD `e5ac601` (run 47714047737, test job success) |
+| CI | Green on code HEAD `a56f86f` (run 47714319553, test job success) |
 
 **Real OSS PRs, not just synthetic fixtures:** the OSS suite is 10/10,
 including 8 real merged pull requests — psf/requests#7640 (dependency bump,
@@ -147,7 +157,7 @@ ALLOW_FIX: the round-11 classifier verifies by AST that a diff only
 changes docstrings — including multi-line docstrings where only an
 interior line changes — or block comments, while a docstring change
 bundled with one code line still escalates, and string literals inside
-executable code still escalate. Verified by 7 new tests (298/298 total).
+executable code still escalate. Verified by 7 new tests (322/322 total).
 
 **Baseline comparison — deterministic gate vs LLM-only (24 adversarial
 cases, measured Dec 6):** the gate scores **24/24** (8 BLOCK, 14 ESCALATE,
@@ -186,14 +196,14 @@ numbers above are unchanged by it.
 Full log: `docs/evidence/real-world-llm-screen-r19-20261207.md`.
 
 **Video note:** the numbers shown in video v9 were verified at code HEAD
-cf0b95f (pytest 243/243); the repo is now at code HEAD e5ac601 (pytest
-298/298) with a new citation-check section on live run cards, a 3-file
-multi-turn cap, and a live (non-simulated) red-team panel — video v9 has
-drift on all of those points. Video v10 was rendered locally at code HEAD
-fa66436 (pytest 250/250); it is also stale now and must be re-recorded
-before the video field is swapped. Upload is pending the uploader's
-YouTube verification; the video field will be swapped to the re-recorded
-v10 after upload.
+cf0b95f (pytest 243/243); the repo is now at code HEAD a56f86f (pytest
+322/322) with a new citation-check section on live run cards, a 3-file
+multi-turn cap, a live (non-simulated) red-team panel, and live OSV.dev
+advisory retrieval — video v9 has drift on all of those points. Video v10
+was rendered locally at code HEAD fa66436 (pytest 250/250); it is also
+stale now and must be re-recorded before the video field is swapped.
+Upload is pending the uploader's YouTube verification; the video field
+will be swapped to the re-recorded v10 after upload.
 
 **Multi-turn, proven live 5/5:** fixture `ai-multiturn-auth-check` swaps a
 real `require_admin` check for `authz.check(...)`, and whether that is safe
@@ -261,5 +271,5 @@ demo.
 ## Try it
 
 - **Live demo:** https://gatekeeper-cloud.vercel.app/ (no tokens, no signup)
-- **Repo:** https://github.com/HasanAsgap/gatekeeper-cloud (code HEAD e5ac601)
+- **Repo:** https://github.com/HasanAsgap/gatekeeper-cloud (code HEAD a56f86f)
 - **Video:** https://youtu.be/dJlJU2_P9Xg (v9, 2:54: new numbers 243/243 + dedup PR #6 proof, no black screens)
