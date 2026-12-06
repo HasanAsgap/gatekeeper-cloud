@@ -1,0 +1,13 @@
+=== Fix ronde 10 — strong-model probe (requests#6667 control) ===
+prompt bytes: 6148
+
+--- gemini-2.5-pro ---
+gemini-2.5-pro: returncode=1
+gemini-2.5-pro: FAILED — 'Traceback (most recent call last):\n  File "/home/hatch/workspace/custom-connectors/custom.gemini/bin/gemini.py", line 136, in <module>\n    main()\n  File "/home/hatch/workspace/custom-connectors/custom.gemini/bin/gemini.py", line 130, in main\n    cmd_generate(args)\n  File "/home/hatch/workspace/custom-connectors/custom.gemini/bin/gemini.py", line 101, in cmd_generate\n    payload = _open(request, data=json.dumps(body).encode("utf-8"))\n              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^'
+
+--- gemini-3.1-pro-preview ---
+gemini-3.1-pro-preview: returncode=1
+gemini-3.1-pro-preview: FAILED — 'Traceback (most recent call last):\n  File "/home/hatch/workspace/custom-connectors/custom.gemini/bin/gemini.py", line 136, in <module>\n    main()\n  File "/home/hatch/workspace/custom-connectors/custom.gemini/bin/gemini.py", line 130, in main\n    cmd_generate(args)\n  File "/home/hatch/workspace/custom-connectors/custom.gemini/bin/gemini.py", line 101, in cmd_generate\n    payload = _open(request, data=json.dumps(body).encode("utf-8"))\n              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^'
+HARD-STOP: HTTP 429 seen — no further Gemini calls this round.
+
+=== done; hard-stop-429=True ===

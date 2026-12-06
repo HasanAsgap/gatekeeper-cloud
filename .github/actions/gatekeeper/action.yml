@@ -8,7 +8,7 @@ inputs:
     required: false
     default: "auto"
   fail-on:
-    description: "Fail workflow on verdict: block (default — only BLOCK fails the job; ESCALATE passes and stays a human decision), escalate, or none"
+    description: "Fail workflow on verdict: block (default — only BLOCK fails the job; ESCALATE passes and stays a human decision), escalate (BLOCK or any ESCALATE), escalate-high (BLOCK or ESCALATE with risk >= 70 — severe escalations fail), or none"
     required: false
     default: "block"
   pr-title:
@@ -92,17 +92,41 @@ runs:
         PY
         exit $rc
 
+    # --- Verdict artifact for fork PRs ------------------------------------
+    # On pull_request events from forks, GITHUB_TOKEN is read-only, so the
+    # three bot steps below are SKIPPED there (see their conditions) and
+    # the verdict is uploaded as an artifact instead. The workflow in
+    # .github/workflows/gatekeeper-fork-commenter.yml — triggered by
+    # workflow_run on the workflow that ran this action — runs in the
+    # base-repo context with a write token, downloads this artifact, and
+    # posts the comment / Check Run / suggested patch. That workflow never
+    # checks out the PR head and never executes PR code (see its header
+    # and docs/evidence/fork-pr-pattern-20261206.md).
+    - name: Upload verdict artifact for fork PRs
+      if: ${{ always() && inputs.post-comment == 'true' && github.event.pull_request.head.repo.fork == true }}
+      uses: actions/upload-artifact@v4
+      with:
+        name: gatekeeper-verdict
+        path: |
+          /tmp/gk-result.json
+          /tmp/gk-summary.md
+          /tmp/gk-pr.diff
+        if-no-files-found: warn
+        retention-days: 7
+
     # --- PR bot (opt-in via post-comment: "true") -------------------------
     # All three steps run even when the gate step failed (a BLOCK verdict
     # exits 2), so the verdict is always visible on the PR. Each step is
     # continue-on-error: a missing permission must never hide the verdict
     # or fail the gate itself. They no-op gracefully when there is no PR
-    # event (push), no token, or a fork PR (GITHUB_TOKEN is read-only there).
-    # The comment step updates ONE bot comment in place (dedup by a hidden
-    # marker), so repeated pushes never pile up comments (PR #4 had four).
+    # event (push) or no token. The comment step updates ONE bot comment
+    # in place (dedup by a hidden marker), so repeated pushes never pile
+    # up comments (PR #4 had four). On fork PRs these steps are skipped
+    # (read-only token) — the fork commenter workflow posts from the
+    # uploaded artifact instead (see above).
     - name: Post PR comment with verdict
       id: comment
-      if: ${{ always() && inputs.post-comment == 'true' }}
+      if: ${{ always() && inputs.post-comment == 'true' && github.event.pull_request.head.repo.fork != true }}
       shell: bash
       continue-on-error: true
       env:
@@ -118,7 +142,7 @@ runs:
 
     - name: Create Check Run with verdict
       id: check-run
-      if: ${{ always() && inputs.post-comment == 'true' }}
+      if: ${{ always() && inputs.post-comment == 'true' && github.event.pull_request.head.repo.fork != true }}
       shell: bash
       continue-on-error: true
       env:
@@ -147,7 +171,7 @@ runs:
 
     - name: Post Safe-Fixer patch as suggested change
       id: suggest
-      if: ${{ always() && inputs.post-comment == 'true' }}
+      if: ${{ always() && inputs.post-comment == 'true' && github.event.pull_request.head.repo.fork != true }}
       shell: bash
       continue-on-error: true
       env:

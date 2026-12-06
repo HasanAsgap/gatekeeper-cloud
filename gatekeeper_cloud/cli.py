@@ -17,6 +17,16 @@ from .messages import PRInput, RunResult
 from .orchestrator import Orchestrator
 from .policy import Policy
 
+# "Severe escalation" threshold for --fail-on escalate-high: an ESCALATE
+# verdict with risk >= 70 fails the job. Anchored in the policy bands
+# (policy.yaml: escalate_at=40, block_at=80): 70 is the top quarter of the
+# ESCALATE band, one step below the BLOCK floor. Observed anchors: the
+# requests#7640 deterministic run escalates at risk 40 and an auth-check
+# removal at 55 — both pass under escalate-high; the live #7640 run hit
+# risk 86, which would fail. A BLOCK verdict always fails (any preset
+# except none), whatever its risk.
+SEVERE_ESCALATE_RISK = 70
+
 
 def format_markdown_summary(result: RunResult) -> str:
     icon = {
@@ -70,9 +80,14 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--markdown-summary", default="", help="Write Markdown summary to this file path")
     parser.add_argument(
         "--fail-on",
-        choices=["block", "escalate", "none"],
+        choices=["block", "escalate", "escalate-high", "none"],
         default="block",
-        help="Exit non-zero when verdict reaches this severity (default: block)",
+        help=(
+            "Exit non-zero when the verdict reaches this severity: "
+            "block (only BLOCK), escalate (BLOCK or any ESCALATE), "
+            "escalate-high (BLOCK or ESCALATE with risk >= 70), "
+            "none (never). Default: block."
+        ),
     )
     args = parser.parse_args(argv)
 
@@ -115,6 +130,14 @@ def main(argv: list[str] | None = None) -> int:
     if args.fail_on == "block" and result.verdict == "block":
         return 2
     if args.fail_on == "escalate" and result.verdict in ("block", "escalate"):
+        return 2
+    if args.fail_on == "escalate-high" and (
+        result.verdict == "block"
+        or (
+            result.verdict == "escalate"
+            and result.risk_score >= SEVERE_ESCALATE_RISK
+        )
+    ):
         return 2
     return 0
 

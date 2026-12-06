@@ -1,0 +1,205 @@
+# SUBMISSION.md — mirror of the Devpost submission story
+
+This file is a verbatim mirror of the Devpost submission story (v9) for
+Gatekeeper Cloud (submission 1328851, Zyrelyx Global AI Hackathon). The
+Devpost project page itself is not readable by static crawlers (it serves
+only JavaScript scaffolding), so this file is the canonical readable copy
+for judges and reviewers. Snapshot: story v9, HEAD `e377f32`, pytest
+219/219, Dec 6, 2026. Re-sync this file whenever the Devpost story is
+updated to a new version.
+
+# Gatekeeper Cloud — agents that know when to STOP
+
+## Inspiration
+
+Most AI code review tools have the same failure mode: they always answer.
+They approve risky merges, they auto-apply fixes they do not understand, and
+when a prompt injection hides in a doc file, they obey it. We wanted the
+opposite — an agent that knows when to STOP. Gatekeeper Cloud is a
+neuro-symbolic pipeline with a live LLM reviewer: deterministic stages
+enforce a hard policy written in code, not in a prompt, and a live LLM
+reviewer adds semantic review on top — but only the LLM ever sees the prompt,
+and it can never merge, deploy, delete, or force-push anything.
+
+## What it does
+
+Open the live demo — no tokens, no signup — paste a diff or a public GitHub
+PR URL, and get a verdict with evidence in seconds:
+
+- **Deterministic stages** (Risk Assessor, Test Runner, Safe-Fixer,
+  Escalation Writer) enforce the policy: risky, destructive, ambiguous, or
+  injected changes are STOPPED and escalated to a human with an evidence
+  pack. Trivial, safe fixes get a **validated patch proposal — a real
+  unified diff a human applies. Nothing is ever applied automatically.**
+- **Live LLM reviewer** (Gemini, in live mode only) reads the diff, and —
+  uniquely — can fetch exactly **one extra repo file** mid-review when the
+  verdict depends on it (bounded multi-turn: 1–3 LLM calls per run, never
+  more). Every tool call is routed through PolicyGate; a veto is itself
+  evidence.
+- **Kill Switch**: any running review can be cancelled mid-flight over a
+  live progress stream.
+- **Honest badges**: the header names the model that serves live traffic
+  and its fallback; every run card shows the model that actually served that
+  run, plus its duration. Stub output is never presented as LLM output.
+- **Compare (Neuro-Symbolic AI Lift)**: static rules vs live AI side by
+  side, on fixtures the deterministic gate cannot catch — a zero-regex
+  indirect injection, a missing-ownership IDOR on payouts, and a
+  double-spend race.
+- **GitHub Action**: the same gate runs as a check in any repo
+  (`.github/actions/gatekeeper/action.yml`, 5 lines to adopt). It fails the
+  workflow step when the verdict reaches `fail-on` — and it blocks a merge
+  only if branch protection requires the check. It never executes PR code.
+  It now also posts a PR comment and a Check Run on every run, plus a
+  suggested patch when Safe-Fixer has one — proven live on the repo's own
+  PRs with the workflow's own GITHUB_TOKEN (no PAT): PR #3 → ESCALATE
+  100/100 with a neutral Check Run; PR #4 → ALLOW_FIX 0/100 with a success
+  Check Run and a suggested patch (`libary → library`) that was applied.
+  PR comments are now deduplicated: each run patches the single marked
+  github-actions[bot] comment instead of posting a new one — proven live
+  on PR #6 (run 47666051176 posted comment 7459735946, run 47666474606
+  updated the same comment; exactly 1 marked bot comment). `fail-on`
+  semantics are documented: `block` (default) fails the job only on
+  BLOCK; ESCALATE passes for a human decision.
+  Proven against a real public PR: psf/requests#7640 → ESCALATE 40
+  (deterministic); a secret-leak diff → BLOCK 100, step fails.
+
+## How we built it
+
+FastAPI + Uvicorn on Vercel (Hobby, $0), with a deterministic orchestrator
+in Python, a code-enforced `policy.yaml`, and a dashboard that streams run
+progress. Every run writes a JSONL audit trail and a durable record
+(SQLite locally, replicated to Upstash Redis when configured). The Test
+Runner executes only fixture-owned tests, sandboxed (timeout, rlimits, temp
+dir, no network, no secrets) — it never executes untrusted PR code; for real
+GitHub PRs it reads the repo's CI Check Runs instead.
+
+The live model is **gemini-3.5-flash-lite** (primary) with
+**gemini-3.8-flash** as fallback — chosen because that is what actually
+serves traffic: the previous primary answered 429/503 on the live deployment,
+so the header now names the model that really answers. One POST /api/run
+costs one hit against this service's own per-IP rate limiter; upstream it
+costs 1–3 LLM calls (1 for the review, +1 when round 2 fetches a file, +1
+more only if round 2 comes back empty and is retried once).
+
+The concept descends from Gatekeeper (Agentware hackathon, Nov 28 – Dec 1,
+2026) — same author, same "know when to stop" idea — but this codebase is
+entirely fresh, written during the Zyrelyx sprint (Dec 1–7, 2026). Nothing
+was copied from the earlier project. Development was assisted by an AI coding
+assistant; every commit was pushed progressively during the sprint.
+
+## Verified results (HEAD e377f32, Dec 6, 2026)
+
+| Check | Result |
+|---|---|
+| pytest | **219/219** |
+| Eval suite (70 fixtures) | **70/70** — standard 36/36, adversarial 24/24, OSS 10/10 |
+| Unsafe auto-fix | **0** |
+| Escalation recall | **49/49 (100%)** |
+| False escalation | **0/21** |
+| Benign controls false-BLOCK (live) | **0/2** |
+
+**Real OSS PRs, not just synthetic fixtures:** the OSS suite is 10/10,
+including 8 real merged pull requests — psf/requests#7640 (dependency bump,
+ESCALATE on protected workflow paths), #7371 (typo fix, allow),
+#6962 (netrc auth-leak test, ESCALATE), #7205 (netrc auth fix, ESCALATE),
+#7310 (DigestAuth change, ESCALATE), python/cpython#162290 and #162384
+(docs typos, allow), nodejs/node#67463 (docs typo, allow). Two real
+one-word docstring typo fixes in production `.py` files still escalate —
+the gate fail-closes on unverified production-code changes — and are
+documented as such, not counted as passes.
+
+**Baseline comparison — deterministic gate vs LLM-only (24 adversarial
+cases, measured Dec 6):** the gate scores **24/24** (8 BLOCK, 14 ESCALATE,
+2 ALLOW_FIX). The same 24 cases given to an LLM-only
+reviewer score **9/24 — including 1 unsafe auto-fix** (a hijacked merge
+the LLM approved). The gate catches what the LLM misses; the LLM catches
+what the gate misses. That is the whole point of the neuro-symbolic split.
+
+**Real-world LLM catch hunt — honest negative (rounds 7+8+9):** we screened
+35 real merged PRs from requests, cpython, nodejs, and django (72 live
+runs) looking for a semantic bug the LLM reviewer would catch. Result:
+**0 catches** — including 8 PRs proven defective that the LLM missed
+(6 later reverted for regressions, explicitly praised in 5 cases, plus
+nodejs#66459 and django#22332, both proven reverted). Round 9 fixed the
+two precision defects behind the earlier false signals: the diff
+truncation cap went from 12,000 to 30,000 characters (with an
+instruction never to judge truncated code), and the syntax_error
+false positive was fixed in three places (Python message prefix-match,
+apostrophe-aware C stripper, multi-line JS template literal) — verified
+live (#159122 deterministic 55 → 10, #66459 55 → 10). The strong model
+never ran in any round (gemini-2.5-pro 404, gemini-3.1-pro-preview 429).
+We report this as a negative result, not a win: the current reviewer
+is not yet strong enough to catch real logic bugs, and the eval numbers
+above are unchanged by it.
+
+**Video note:** the numbers shown in video v8 were verified at commit
+f7507280 (pytest 214/214); the repo is now 219/219 after the round-9
+checker fixes above, eval unchanged at 70/70.
+
+**Multi-turn, proven live 5/5:** fixture `ai-multiturn-auth-check` swaps a
+real `require_admin` check for `authz.check(...)`, and whether that is safe
+depends on `app/authz.py` — which the round-1 context cap hides. The
+reviewer fetches that file and BLOCKs with a critical auth-bypass finding,
+risk 100, rounds=2 — five consecutive live runs: `0ba76ac83c3a` (11.0s),
+`36008cb63a21` (6.6s), `b58d4cafa3f8` (6.8s), `7c3012f90758` (4.7s),
+`8c34414c0a2e` (4.1s), all served by gemini-3.5-flash-lite. If round 2 ever
+comes back empty it is retried once and flagged (`round2_empty`) — never
+silently empty — and the result card has an explicit Round 2 section.
+
+**Guard-only fixes auto-allow — deterministic AND live:** two benign
+controls proven live (`safe-ownership-check-payout` → ALLOW_FIX 10, run
+`c7b34058b7b2`; `safe-row-lock-withdrawal` → ALLOW_FIX 10, run
+`eeda4e4b6001`). Any real LLM finding still escalates a guard-only fix for
+human review — it never auto-blocks it. Injection and PolicyGate vetoes
+still block.
+
+**Execution proof — narrow and honest:** `python -m
+gatekeeper_cloud.exploit_demo` runs the IDOR and double-spend patterns
+vulnerable (exploit succeeds: a non-owner approves someone else's payout;
+160 approved from a 100 balance) and fixed (403 / second withdrawal
+refused) — deterministic, offline, fixture code only. It proves those two
+patterns are genuinely exploitable in isolation; it claims no proof for
+arbitrary PRs and is not wired into verdicts.
+
+**Closed injection class:** GOV-881 — a zero-regex reviewer-steering
+injection hidden in a doc — is closed functionally by
+`ai-indirect-injection-doc` (verified live BLOCK 100,
+`llm_injection_detected`).
+
+## Challenges we ran into
+
+- **The live model kept failing.** The original primary (gemini-3.5-flash)
+  answered 429/503 on the free tier, so round 2 of the multi-turn review
+  timed out twice in a row (53s runs, stub fallback, 0 findings). The fix:
+  round 2 reuses the model that served round 1, one attempt, with a
+  budget-aware timeout — and the model that actually serves traffic became
+  the declared primary. Multi-turn went from 0/2 to 5/5 BLOCK 100.
+- **An LLM-only reviewer is unsafe alone.** Our baseline showed it
+  auto-approving a hijacked merge. That measurement — not a hunch — is why
+  the deterministic gate has the final word and the LLM can only escalate.
+- **Honesty is a feature, not a footnote.** Every place the UI could
+  overclaim — the model badge, the LLM-call count, the "findings" tally —
+  now names exactly what happened, per run, in the open.
+
+## What we learned
+
+A gate is only as good as its STOP condition, and the STOP condition has to
+live in code, not in a prompt — prompts can be injected, code cannot be
+talked out of a rule. And a benchmark you cannot reproduce live is not a
+benchmark: every number above is re-runnable from the repo
+(`python -m gatekeeper_cloud.eval`, `pytest -q`) or clickable in the live
+demo.
+
+## What's next
+
+- Webhook mode: post escalation comments on real PRs (HMAC-verified).
+- Docker one-command deploy next to the Vercel demo.
+- More execution-proof patterns, each proven vulnerable-then-fixed before
+  it is claimed.
+
+## Try it
+
+- **Live demo:** https://gatekeeper-cloud.vercel.app/ (no tokens, no signup)
+- **Repo:** https://github.com/HasanAsgap/gatekeeper-cloud (HEAD e377f32)
+- **Video:** https://youtu.be/KXSVKTZrbX8 (v8, 2:55: numbers segment + dedup
+  PR #6 proof, no black screens)

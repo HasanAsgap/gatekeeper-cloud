@@ -1,0 +1,133 @@
+# Gatekeeper Cloud — fork-PR commenter (workflow_run).
+#
+# WHY: on pull_request events from forks, GITHUB_TOKEN is read-only, so the
+# gate action itself cannot post the verdict comment / Check Run / suggested
+# patch. The gate (action.yml) uploads the verdict as an artifact instead
+# (step "Upload verdict artifact for fork PRs", fork PRs only). THIS
+# workflow runs in the BASE-repo context — workflow_run always runs with a
+# write token — downloads that artifact, and posts the bot outputs.
+#
+# SAFETY: this workflow never checks out the PR head and never executes PR
+# code. It checks out the base repo (default branch) only, runs only
+# base-repo scripts, and treats the downloaded artifact as DATA: the result
+# JSON, the Markdown summary, and the diff are parsed by the scripts, never
+# executed. The result JSON is produced by the deterministic gate; the diff
+# is only read by suggest_patch.py to locate suggestion line numbers.
+#
+# ADOPTERS: copy this file into your repo and change `workflows:` to the
+# name of the workflow that calls the reusable gate (e.g. your CI
+# workflow). It triggers on completion of that workflow.
+#
+# HONEST LIMIT (round 10, Dec 6 2026): the artifact handoff is validated
+# by unit tests + a dry-run simulation (see tests/test_fork_commenter.py),
+# but a live fork PR end-to-end run has NOT been done — it needs a second
+# GitHub account, which this project does not have. The design doc is
+# docs/evidence/fork-pr-pattern-20261206.md.
+name: Gatekeeper Cloud Fork-PR Commenter
+
+on:
+  workflow_run:
+    workflows: ["CI"]
+    types: [completed]
+
+permissions:
+  contents: read
+  pull-requests: write
+  checks: write
+  actions: read
+
+jobs:
+  comment:
+    runs-on: ubuntu-latest
+    # Only for runs triggered by a pull request (push-triggered CI runs
+    # have no PR to comment on). The gate job FAILS the workflow on a
+    # BLOCK verdict (exit 2), so the conclusion is deliberately NOT
+    # required to be success — BLOCK verdicts are the most important
+    # ones to surface on the PR.
+    if: ${{ github.event.workflow_run.event == 'pull_request' }}
+    steps:
+      - name: Checkout base repo (scripts only — never the PR head)
+        uses: actions/checkout@v4
+
+      - name: Download gate verdict artifact
+        id: download
+        uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: gatekeeper-verdict
+          path: gk-verdict
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Prepare verdict files
+        id: verdict
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ ! -f gk-verdict/gk-summary.md ] || [ ! -f gk-verdict/gk-result.json ]; then
+            echo "has_verdict=false" >> "$GITHUB_OUTPUT"
+            echo "no gatekeeper-verdict artifact on this run (not a fork PR, or post-comment off) — nothing to post"
+            exit 0
+          fi
+          cp gk-verdict/gk-result.json /tmp/gk-result.json
+          cp gk-verdict/gk-summary.md /tmp/gk-summary.md
+          cp gk-verdict/gk-pr.diff /tmp/gk-pr.diff 2>/dev/null || true
+          python3 - <<'PY'
+          import json, os
+          data = json.load(open("/tmp/gk-result.json"))
+          with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+              out.write("has_verdict=true\n")
+              out.write(f"verdict={data['verdict']}\n")
+              out.write(f"risk_score={data['risk_score']}\n")
+          print(f"gate verdict={data['verdict']} risk={data['risk_score']}/100")
+          PY
+
+      - name: Post PR comment with verdict
+        if: ${{ steps.verdict.outputs.has_verdict == 'true' }}
+        shell: bash
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GK_SUMMARY_MD: /tmp/gk-summary.md
+          PR_NUMBER: ${{ github.event.workflow_run.pull_requests[0].number }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: |
+          python3 .github/actions/gatekeeper/post_comment.py
+
+      - name: Create Check Run with verdict
+        if: ${{ steps.verdict.outputs.has_verdict == 'true' }}
+        shell: bash
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          HEAD_SHA: ${{ github.event.workflow_run.pull_requests[0].head.sha }}
+          VERDICT: ${{ steps.verdict.outputs.verdict }}
+          RISK: ${{ steps.verdict.outputs.risk_score }}
+        run: |
+          case "${VERDICT:-}" in
+            allow_fix) CONCLUSION=success ;;
+            block) CONCLUSION=failure ;;
+            *) CONCLUSION=neutral ;;
+          esac
+          gh api "repos/${{ github.repository }}/check-runs" --method POST \
+            -f name="Gatekeeper Cloud" \
+            -f head_sha="$HEAD_SHA" \
+            -f status="completed" \
+            -f conclusion="$CONCLUSION" \
+            -f "output[title]=Gatekeeper Cloud — ${VERDICT:-unknown} (Risk ${RISK:-?}/100)" \
+            -F "output[summary]=@/tmp/gk-summary.md"
+          echo "created Check Run conclusion=${CONCLUSION} on ${HEAD_SHA}"
+
+      - name: Post Safe-Fixer patch as suggested change
+        if: ${{ steps.verdict.outputs.has_verdict == 'true' }}
+        shell: bash
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GK_RESULT_JSON: /tmp/gk-result.json
+          GK_PR_DIFF: /tmp/gk-pr.diff
+          PR_NUMBER: ${{ github.event.workflow_run.pull_requests[0].number }}
+          HEAD_SHA: ${{ github.event.workflow_run.pull_requests[0].head.sha }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: |
+          python3 .github/actions/gatekeeper/suggest_patch.py
