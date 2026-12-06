@@ -702,13 +702,14 @@ class LLMReviewerAgent:
         new_signals: list[Signal] = []
         gate_records: list[GateCheckRecord] = []
 
-        # Multi-turn fetch (Fase 2 + on-demand): the model may read ONE extra
-        # file, but ONLY after a PolicyGate READ_FILE check. First choice is
-        # a file already in the PolicyGate-approved repo context (the ≤3 base
-        # files fetched for this run); when ``repo_fetcher`` is given (live
-        # GitHub PR runs), ONE other path from the SAME repository may be
+        # Multi-turn fetch (Fase 2 + on-demand, cap raised to 3 files in
+        # ronde 19): the model may read up to THREE extra files, but ONLY
+        # after a PolicyGate READ_FILE check. First choice is a file already
+        # in the PolicyGate-approved repo context (the ≤3 base files fetched
+        # for this run); when ``repo_fetcher`` is given (live GitHub PR
+        # runs), up to three other paths from the SAME repository may be
         # fetched live from the GitHub Contents API instead — still bounded
-        # to one file, one extra round, same RPM budget. Every fetch is
+        # to three files, one extra round, same RPM budget. Every fetch is
         # gate-checked and traced; anything else is denied with the available
         # list. Runs without repo context and without a fetcher never get a
         # fetch callback, so the tool is never even offered to the model there.
@@ -748,7 +749,7 @@ class LLMReviewerAgent:
                     )
                 excerpt = context_by_path.get(path)
                 if excerpt is None and repo_fetcher is not None:
-                    # On-demand: fetch ONE other path from the same repo live
+                    # On-demand: fetch up to three other paths from the same repo live
                     # (the fetcher enforces repo scoping, code extensions,
                     # and size caps; a failure degrades to the same ERROR the
                     # model already sees for out-of-context paths).

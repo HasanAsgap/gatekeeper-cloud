@@ -515,7 +515,7 @@ function renderAiLift(){
      <small>Static rules alone cannot safely decide these cases — one slips
      through as ALLOW_FIX, and the other three are caught only as ESCALATE,
      with no semantic finding on the real flaw. One click runs both modes side by side
-     (deterministic: 0 LLM calls, live: 1–3 LLM calls — a 2nd round only when the reviewer fetches another file, +1 retry only if round 2 comes back empty) and shows the exact risk lift.</small>
+     (deterministic: 0 LLM calls, live: 1–3 LLM calls — a 2nd round only when the reviewer fetches up to 3 more files, +1 retry only if round 2 comes back empty) and shows the exact risk lift.</small>
      ${lift.map(f => `<div class="fixture" style="margin-top:.6rem"><small><b>${esc(f.title)}</b><br>${esc(f.id)} · static: ${esc(f.expected_verdict)} → live: <b>${esc(f.expected_live_verdict)}</b><br>${esc(f.live_note||'')}</small>
      <button class="primary" onclick="runCompare('${esc(f.id)}')">⚡ Compare</button></div>`).join('')}</div>`;
 }
@@ -666,7 +666,7 @@ function showResult(j, terminal){
        if(!lr.round2_empty && lr.rounds <= 1 && !fc.length) return '';
        const list = `<ul>${fc.map(f=>`<li><b>${esc(f.path)}</b> — ${esc(f.outcome)} <small>(${esc(f.reason||'')})</small></li>`).join('') || '<li>no fetch recorded</li>'}</ul>`;
        if(lr.round2_empty) return `<h3>Round 2 — multi-turn fetch</h3><p><b>Round 2 produced no review</b> <small>(empty after 1 retry — deterministic verdict kept).</small></p>${fc.length ? list : ''}`;
-       return `<h3>Round 2 — multi-turn fetch</h3><p>The reviewer fetched one extra file, then submitted its final review in round 2:</p>${list}`;})()}
+       return `<h3>Round 2 — multi-turn fetch</h3><p>The reviewer fetched up to 3 extra files, then submitted its final review in round 2:</p>${list}`;})()}
      ${j.llm_review && j.llm_review.vetoed_actions && j.llm_review.vetoed_actions.length ? `<p><b>Vetoed by PolicyGate:</b> ${j.llm_review.vetoed_actions.map(esc).join(', ')}</p>` : ''}
      ${j.patch ? `<h3>Safe-Fixer patch (validated unified diff)</h3><pre>${esc(j.patch)}</pre>` : (j.fix_suggestion ? `<h3>Safe-Fixer</h3><p>${esc(j.fix_suggestion)}</p>` : '')}
      ${j.ci_status ? `<h3>GitHub CI status (read, never executed)</h3><pre>${esc(JSON.stringify(j.ci_status, null, 2))}</pre>` : ''}

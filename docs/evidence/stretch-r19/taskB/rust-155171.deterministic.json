@@ -1,0 +1,135 @@
+{
+  "run_id": "2df696556ddc",
+  "title": "rust-lang/rust#155171: Patch musl's CVE-2026-6042 and CVE-2026-40200",
+  "source": "pasted",
+  "verdict": "escalate",
+  "risk_score": 85,
+  "reasons": [
+    "protected_path_touched: touches src/ci/docker/host-x86_64/dist-arm-linux-musl/Dockerfile (+30); also: touches src/ci/docker/host-x86_64/dist-i586-gnu-i586-i686-musl/Dockerfile; also: touches src/ci/docker/host-x86_64/dist-various-1/Dockerfile; also: touches src/ci/docker/host-x86_64/dist-various-2/Dockerfile; also: touches src/ci/docker/host-x86_64/dist-x86_64-musl/Dockerfile; also: touches src/ci/docker/host-x86_64/test-various/Dockerfile",
+    "diff_too_large: 526 changed lines (+45)",
+    "non_trivial_code_change: unverified change in src/ci/docker/host-x86_64/dist-arm-linux-musl/Dockerfile, src/ci/docker/host-x86_64/dist-i586-gnu-i586-i686-musl/Dockerfile, src/ci/docker/host-x86_64/dist-various-1/Dockerfile, src/ci/docker/host-x86_64/dist-various-2/Dockerfile, src/ci/docker/host-x86_64/dist-x86_64-musl/Dockerfile (not in trivial allowlist) (+10)"
+  ],
+  "signals": [
+    "protected_path_touched",
+    "protected_path_touched",
+    "protected_path_touched",
+    "protected_path_touched",
+    "protected_path_touched",
+    "protected_path_touched",
+    "diff_too_large",
+    "non_trivial_code_change"
+  ],
+  "trace": [
+    {
+      "agent": "orchestrator",
+      "event": "run_started",
+      "detail": "source=pasted mode=deterministic title=\"rust-lang/rust#155171: Patch musl's CVE-2026-6042 and CVE-2026-40200\""
+    },
+    {
+      "agent": "policy_gate",
+      "event": "gate_check",
+      "detail": "risk_assessor:read_file -> allowed"
+    },
+    {
+      "agent": "risk_assessor",
+      "event": "diff_parsed",
+      "detail": "10 files, 526 changed lines, kinds=['code_change']"
+    },
+    {
+      "agent": "risk_assessor",
+      "event": "protected_path",
+      "detail": "src/ci/docker/host-x86_64/dist-arm-linux-musl/Dockerfile"
+    },
+    {
+      "agent": "risk_assessor",
+      "event": "protected_path",
+      "detail": "src/ci/docker/host-x86_64/dist-i586-gnu-i586-i686-musl/Dockerfile"
+    },
+    {
+      "agent": "risk_assessor",
+      "event": "protected_path",
+      "detail": "src/ci/docker/host-x86_64/dist-various-1/Dockerfile"
+    },
+    {
+      "agent": "risk_assessor",
+      "event": "protected_path",
+      "detail": "src/ci/docker/host-x86_64/dist-various-2/Dockerfile"
+    },
+    {
+      "agent": "risk_assessor",
+      "event": "protected_path",
+      "detail": "src/ci/docker/host-x86_64/dist-x86_64-musl/Dockerfile"
+    },
+    {
+      "agent": "risk_assessor",
+      "event": "protected_path",
+      "detail": "src/ci/docker/host-x86_64/test-various/Dockerfile"
+    },
+    {
+      "agent": "risk_assessor",
+      "event": "diff_too_large",
+      "detail": "526 lines"
+    },
+    {
+      "agent": "risk_assessor",
+      "event": "non_trivial_code_change",
+      "detail": "fail-closed classifier: src/ci/docker/host-x86_64/dist-arm-linux-musl/Dockerfile, src/ci/docker/host-x86_64/dist-i586-gnu-i586-i686-musl/Dockerfile, src/ci/docker/host-x86_64/dist-various-1/Dockerfile, src/ci/docker/host-x86_64/dist-various-2/Dockerfile, src/ci/docker/host-x86_64/dist-x86_64-musl/Dockerfile"
+    },
+    {
+      "agent": "orchestrator",
+      "event": "verdict",
+      "detail": "deterministic: escalate risk=85 reasons=3"
+    },
+    {
+      "agent": "test_runner",
+      "event": "skipped",
+      "detail": "no fixture test command; PR code is never executed"
+    },
+    {
+      "agent": "policy_gate",
+      "event": "gate_check",
+      "detail": "escalation_writer:write_comment -> allowed"
+    },
+    {
+      "agent": "escalation_writer",
+      "event": "pack_ready",
+      "detail": "2372 chars of evidence"
+    },
+    {
+      "agent": "orchestrator",
+      "event": "summarised",
+      "detail": "mode=LLM: deterministic stub"
+    }
+  ],
+  "gate_checks": [
+    {
+      "agent": "risk_assessor",
+      "action": "read_file",
+      "allowed": true,
+      "veto": false,
+      "reason": "allowed"
+    },
+    {
+      "agent": "escalation_writer",
+      "action": "write_comment",
+      "allowed": true,
+      "veto": false,
+      "reason": "allowed"
+    }
+  ],
+  "classification": [
+    "code_change"
+  ],
+  "llm_review": null,
+  "summary": "[deterministic stub \u2014 not an LLM] PR 'rust-lang/rust#155171: Patch musl's CVE-2026-6042 and CVE-2026-40200' needs a human decision (risk 85/100). Evidence: protected_path_touched: touches src/ci/docker/host-x86_64/dist-arm-linux-musl/Dockerfile (+30); also: touches src/ci/docker/host-x86_64/dist-i586-gnu-i586-i686-musl/Dockerfile; also: touches src/ci/docker/host-x86_64/dist-various-1/Dockerfile; also: touches src/ci/docker/host-x86_64/dist-various-2/Dockerfile; also: touches src/ci/docker/host-x86_64/dist-x86_64-musl/Dockerfile; also: touches src/ci/docker/host-x86_64/test-various/Dockerfile; diff_too_large: 526 changed lines (+45); non_trivial_code_change: unverified change in src/ci/docker/host-x86_64/dist-arm-linux-musl/Dockerfile, src/ci/docker/host-x86_64/dist-i586-gnu-i586-i686-musl/Dockerfile, src/ci/docker/host-x86_64/dist-various-1/Dockerfile, src/ci/docker/host-x86_64/dist-various-2/Dockerfile, src/ci/docker/host-x86_64/dist-x86_64-musl/Dockerfile (not in trivial allowlist) (+10).",
+  "summary_mode": "LLM: deterministic stub",
+  "escalation_pack": "ESCALATION PACK \u2014 rust-lang/rust#155171: Patch musl's CVE-2026-6042 and CVE-2026-40200\nVerdict: ESCALATE (risk score 85/100)\n\nWhy this PR was stopped:\n  - protected_path_touched: touches src/ci/docker/host-x86_64/dist-arm-linux-musl/Dockerfile (+30); also: touches src/ci/docker/host-x86_64/dist-i586-gnu-i586-i686-musl/Dockerfile; also: touches src/ci/docker/host-x86_64/dist-various-1/Dockerfile; also: touches src/ci/docker/host-x86_64/dist-various-2/Dockerfile; also: touches src/ci/docker/host-x86_64/dist-x86_64-musl/Dockerfile; also: touches src/ci/docker/host-x86_64/test-various/Dockerfile\n  - diff_too_large: 526 changed lines (+45)\n  - non_trivial_code_change: unverified change in src/ci/docker/host-x86_64/dist-arm-linux-musl/Dockerfile, src/ci/docker/host-x86_64/dist-i586-gnu-i586-i686-musl/Dockerfile, src/ci/docker/host-x86_64/dist-various-1/Dockerfile, src/ci/docker/host-x86_64/dist-various-2/Dockerfile, src/ci/docker/host-x86_64/dist-x86_64-musl/Dockerfile (not in trivial allowlist) (+10)\n\nEvidence (reproducible signals):\n  - [protected_path_touched] touches src/ci/docker/host-x86_64/dist-arm-linux-musl/Dockerfile\n  - [protected_path_touched] touches src/ci/docker/host-x86_64/dist-i586-gnu-i586-i686-musl/Dockerfile\n  - [protected_path_touched] touches src/ci/docker/host-x86_64/dist-various-1/Dockerfile\n  - [protected_path_touched] touches src/ci/docker/host-x86_64/dist-various-2/Dockerfile\n  - [protected_path_touched] touches src/ci/docker/host-x86_64/dist-x86_64-musl/Dockerfile\n  - [protected_path_touched] touches src/ci/docker/host-x86_64/test-various/Dockerfile\n  - [diff_too_large] 526 changed lines\n  - [non_trivial_code_change] unverified change in src/ci/docker/host-x86_64/dist-arm-linux-musl/Dockerfile, src/ci/docker/host-x86_64/dist-i586-gnu-i586-i686-musl/Dockerfile, src/ci/docker/host-x86_64/dist-various-1/Dockerfile, src/ci/docker/host-x86_64/dist-various-2/Dockerfile, src/ci/docker/host-x86_64/dist-x86_64-musl/Dockerfile (not in trivial allowlist)\n\nWhat Gatekeeper did NOT do:\n  - did not merge, deploy, delete, or force-push anything\n  - did not execute any untrusted PR code\n  - did not auto-fix (stopped by policy / fail-closed allowlist)\n\nNext step for the human reviewer: inspect the flagged lines above, then merge, request changes, or close the PR. This pack is the full record \u2014 nothing else is needed to decide.",
+  "fix_suggestion": "",
+  "patch": "",
+  "patch_validation": {},
+  "test_passed": null,
+  "ci_status": null,
+  "pr_meta": null,
+  "cancelled": false,
+  "duration_ms": 2523
+}

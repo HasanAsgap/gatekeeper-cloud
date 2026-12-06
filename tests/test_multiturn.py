@@ -20,7 +20,14 @@ import pytest
 from gatekeeper_cloud.agents import LLMReviewerAgent
 from gatekeeper_cloud.fixtures import fixture_to_pr, load_fixtures
 from gatekeeper_cloud.github import format_repo_context
-from gatekeeper_cloud.llm import budget_guard, call_llm_reviewer
+from gatekeeper_cloud.llm import (
+    MAX_FETCH_CHARS_PER_FILE,
+    MAX_FETCH_FILES,
+    MAX_FETCH_ROUNDS,
+    MAX_FETCHED_CHARS_TOTAL,
+    budget_guard,
+    call_llm_reviewer,
+)
 from gatekeeper_cloud.orchestrator import Orchestrator
 from gatekeeper_cloud.policy import Policy, PolicyGate, Signal
 
@@ -398,7 +405,8 @@ def test_on_demand_fetch_offered_with_empty_context(monkeypatch):
         "reason": "auth depends on this helper",
         "outcome": "returned",
     }]
-    assert "one other repo path" in json.dumps(posted[0])
+    assert "up to three other repo paths" in json.dumps(posted[0])
+    assert "up to three additional files" in json.dumps(posted[0])
     assert "return True" in json.dumps(posted[1])
 
 
@@ -606,3 +614,152 @@ def test_round2_text_json_review_lands(monkeypatch):
         "authz.check is a no-op stub returning True — any caller passes"
     ]
     assert "fetch_repo_file" not in _declared_names(posted[1])
+
+# --- 9. ronde 19: fetch cap 1 -> 3 files (judge ronde 18: cap 1 = -1.0) ---
+
+def test_fetch_three_files_in_one_round(monkeypatch):
+    """Cap baru: 3 file dalam satu turn round-1, semua excerpt masuk ke
+    round 2, review final tetap dari round 2."""
+    posted = _queued_post(monkeypatch, [
+        _gemini_calls_response([
+            _fetch_call(path="app/authz.py", reason="auth helper"),
+            _fetch_call(path="app/payouts.py", reason="approval flow"),
+            _fetch_call(path="app/billing.py", reason="charge path"),
+        ]),
+        _gemini_calls_response([("submit_security_review", _review_args())]),
+    ])
+    seen = []
+
+    def fetch_file(path, reason):
+        seen.append(path)
+        return (f"--- base file: {path} ---\n# excerpt of {path}\n", True)
+
+    raw = call_llm_reviewer(
+        "Refactor payout approval", "",
+        "-    require_admin(user)\n+    authz.check(user, \"payout:approve\")\n",
+        ["non_trivial_code_change"],
+        fetch_file=fetch_file,
+        fetchable_paths=["app/authz.py", "app/payouts.py", "app/billing.py"],
+    )
+    assert raw.ok and raw.rounds == 2
+    assert [c["outcome"] for c in raw.fetch_calls] == ["returned"] * 3
+    assert [c["path"] for c in raw.fetch_calls] == [
+        "app/authz.py", "app/payouts.py", "app/billing.py",
+    ]
+    assert seen == ["app/authz.py", "app/payouts.py", "app/billing.py"]
+    assert raw.review.get("severity") == "critical"
+    assert len(posted) == 2  # masih 2 ronde, 1 hit RPM
+    round2_text = json.dumps(posted[1])
+    for path in ("app/authz.py", "app/payouts.py", "app/billing.py"):
+        assert f"# excerpt of {path}" in round2_text
+    assert "fetch_repo_file" not in _declared_names(posted[1])
+
+
+def test_fetch_sixth_request_rejected_over_cap(monkeypatch):
+    """Model meminta 6 file: 3 pertama dieksekusi, 3 sisanya tercatat
+    ignored-over-cap dan fetch callback TIDAK pernah dipanggil untuknya."""
+    calls = [
+        _fetch_call(path=f"app/f{i}.py", reason=f"needs f{i}")
+        for i in range(6)
+    ]
+    _queued_post(monkeypatch, [
+        _gemini_calls_response(calls),
+        _gemini_calls_response([("submit_security_review", _review_args())]),
+    ])
+    seen = []
+
+    def fetch_file(path, reason):
+        seen.append(path)
+        return (f"excerpt {path}", True)
+
+    raw = call_llm_reviewer(
+        "Refactor payout approval", "", "+authz.check(user, \"payout:approve\")\n",
+        ["non_trivial_code_change"],
+        fetch_file=fetch_file,
+        fetchable_paths=[f"app/f{i}.py" for i in range(6)],
+    )
+    assert raw.ok and raw.rounds == 2
+    assert seen == ["app/f0.py", "app/f1.py", "app/f2.py"]
+    assert [c["outcome"] for c in raw.fetch_calls] == (
+        ["returned"] * 3 + ["ignored-over-cap"] * 3
+    )
+    assert [c["path"] for c in raw.fetch_calls[3:]] == [
+        "app/f3.py", "app/f4.py", "app/f5.py",
+    ]
+    assert raw.review.get("severity") == "critical"
+
+
+def test_fetch_total_chars_budget_guard(monkeypatch):
+    """Budget guard: tiap excerpt dipotong ke 6000 char, total ke 18000 —
+    walau callback mengembalikan 50000 char per file."""
+    posted = _queued_post(monkeypatch, [
+        _gemini_calls_response([
+            _fetch_call(path="app/a.py", reason="r1"),
+            _fetch_call(path="app/b.py", reason="r2"),
+            _fetch_call(path="app/c.py", reason="r3"),
+        ]),
+        _gemini_calls_response([("submit_security_review", _review_args())]),
+    ])
+    raw = call_llm_reviewer(
+        "Refactor payout approval", "", "+authz.check(user, \"payout:approve\")\n",
+        ["non_trivial_code_change"],
+        fetch_file=lambda p, r: ("A" * 50000, True),
+        fetchable_paths=["app/a.py", "app/b.py", "app/c.py"],
+    )
+    assert raw.ok and raw.rounds == 2
+    assert [c["outcome"] for c in raw.fetch_calls] == ["returned"] * 3
+    round2_text = json.dumps(posted[1])
+    # Tiap file tepat 6000 char (bukan 50000), total 3 x 6000 = 18000.
+    assert round2_text.count("A" * MAX_FETCH_CHARS_PER_FILE) == MAX_FETCH_FILES
+    assert "A" * (MAX_FETCH_CHARS_PER_FILE + 1) not in round2_text
+    assert raw.review.get("severity") == "critical"
+
+
+def test_fetch_mixed_allowed_and_out_of_context_agent_level(monkeypatch):
+    """Ronde 19, level agent: dari 2 file yang diminta, yang ada di konteks
+    dikembalikan, yang di luar konteks tetap ditolak PolicyGate — dan
+    round-2 review tetap mendarat."""
+    _queued_post(monkeypatch, [
+        _gemini_calls_response([
+            _fetch_call(path="app/authz.py", reason="auth helper"),
+            _fetch_call(path="app/secrets.py", reason="curiosity"),
+        ]),
+        _gemini_calls_response([("submit_security_review", _review_args())]),
+    ])
+    agent = LLMReviewerAgent(PolicyGate(Policy.load()))
+    result, signals, trace, gates = agent.review(
+        "Refactor payout approval", "",
+        "-    require_admin(user)\n+    authz.check(user, \"payout:approve\")\n",
+        [Signal("non_trivial_code_change", "code change")],
+        repo_context_items=_context_items(),
+    )
+    assert result.ran is True and result.rounds == 2
+    assert [c["outcome"] for c in result.fetch_calls] == ["returned", "denied"]
+    assert result.fetch_calls[1]["path"] == "app/secrets.py"
+    # Both fetches pass the gate's READ_FILE check; the out-of-context file
+    # is refused by the approved-context boundary (outcome "denied", traced)
+    # — the file is never handed to round 2.
+    assert len([g for g in gates if g.action == "read_file"]) == 2
+    assert any(
+        s.event == "fetch_repo_file" and "not in approved context" in s.detail
+        for s in trace
+    )
+    assert result.severity == "critical"
+    assert [s.name for s in signals].count("llm_critical_finding") == 1
+
+
+def test_fetch_cap_constants_and_banner_agree(monkeypatch):
+    """Kontrak kejujuran: cap kode (3 file / 18000 char / maks 2 ronde)
+    sama dengan angka yang dijanjikan banner dashboard."""
+    assert MAX_FETCH_FILES == 3
+    assert MAX_FETCH_ROUNDS == 2
+    assert MAX_FETCH_CHARS_PER_FILE == 6000
+    assert MAX_FETCHED_CHARS_TOTAL == MAX_FETCH_FILES * MAX_FETCH_CHARS_PER_FILE == 18000
+    from fastapi.testclient import TestClient
+
+    from gatekeeper_cloud.main import app
+
+    html = TestClient(app).get("/").text
+    assert "fetches up to 3 more files" in html
+    assert "fetched up to 3 extra files" in html
+

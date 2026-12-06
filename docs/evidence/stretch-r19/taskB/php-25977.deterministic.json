@@ -1,0 +1,105 @@
+{
+  "run_id": "90fbe1786603",
+  "title": "php/php-src#25977: Update IR",
+  "source": "pasted",
+  "verdict": "escalate",
+  "risk_score": 85,
+  "reasons": [
+    "protected_path_touched: touches .github/scripts/download-bundled/jit-ir.sh (+30)",
+    "diff_too_large: 2228 changed lines (+45)",
+    "non_trivial_code_change: unverified change in .github/scripts/download-bundled/jit-ir.sh, ext/opcache/jit/ir/.gitignore, ext/opcache/jit/ir/dynasm/dasm_arm64.lua, ext/opcache/jit/ir/ir.c, ext/opcache/jit/ir/ir.h (not in trivial allowlist) (+10)"
+  ],
+  "signals": [
+    "protected_path_touched",
+    "diff_too_large",
+    "non_trivial_code_change"
+  ],
+  "trace": [
+    {
+      "agent": "orchestrator",
+      "event": "run_started",
+      "detail": "source=pasted mode=deterministic title='php/php-src#25977: Update IR'"
+    },
+    {
+      "agent": "policy_gate",
+      "event": "gate_check",
+      "detail": "risk_assessor:read_file -> allowed"
+    },
+    {
+      "agent": "risk_assessor",
+      "event": "diff_parsed",
+      "detail": "16 files, 2228 changed lines, kinds=['code_change']"
+    },
+    {
+      "agent": "risk_assessor",
+      "event": "protected_path",
+      "detail": ".github/scripts/download-bundled/jit-ir.sh"
+    },
+    {
+      "agent": "risk_assessor",
+      "event": "diff_too_large",
+      "detail": "2228 lines"
+    },
+    {
+      "agent": "risk_assessor",
+      "event": "non_trivial_code_change",
+      "detail": "fail-closed classifier: .github/scripts/download-bundled/jit-ir.sh, ext/opcache/jit/ir/.gitignore, ext/opcache/jit/ir/dynasm/dasm_arm64.lua, ext/opcache/jit/ir/ir.c, ext/opcache/jit/ir/ir.h"
+    },
+    {
+      "agent": "orchestrator",
+      "event": "verdict",
+      "detail": "deterministic: escalate risk=85 reasons=3"
+    },
+    {
+      "agent": "test_runner",
+      "event": "skipped",
+      "detail": "no fixture test command; PR code is never executed"
+    },
+    {
+      "agent": "policy_gate",
+      "event": "gate_check",
+      "detail": "escalation_writer:write_comment -> allowed"
+    },
+    {
+      "agent": "escalation_writer",
+      "event": "pack_ready",
+      "detail": "1260 chars of evidence"
+    },
+    {
+      "agent": "orchestrator",
+      "event": "summarised",
+      "detail": "mode=LLM: deterministic stub"
+    }
+  ],
+  "gate_checks": [
+    {
+      "agent": "risk_assessor",
+      "action": "read_file",
+      "allowed": true,
+      "veto": false,
+      "reason": "allowed"
+    },
+    {
+      "agent": "escalation_writer",
+      "action": "write_comment",
+      "allowed": true,
+      "veto": false,
+      "reason": "allowed"
+    }
+  ],
+  "classification": [
+    "code_change"
+  ],
+  "llm_review": null,
+  "summary": "[deterministic stub \u2014 not an LLM] PR 'php/php-src#25977: Update IR' needs a human decision (risk 85/100). Evidence: protected_path_touched: touches .github/scripts/download-bundled/jit-ir.sh (+30); diff_too_large: 2228 changed lines (+45); non_trivial_code_change: unverified change in .github/scripts/download-bundled/jit-ir.sh, ext/opcache/jit/ir/.gitignore, ext/opcache/jit/ir/dynasm/dasm_arm64.lua, ext/opcache/jit/ir/ir.c, ext/opcache/jit/ir/ir.h (not in trivial allowlist) (+10).",
+  "summary_mode": "LLM: deterministic stub",
+  "escalation_pack": "ESCALATION PACK \u2014 php/php-src#25977: Update IR\nVerdict: ESCALATE (risk score 85/100)\n\nWhy this PR was stopped:\n  - protected_path_touched: touches .github/scripts/download-bundled/jit-ir.sh (+30)\n  - diff_too_large: 2228 changed lines (+45)\n  - non_trivial_code_change: unverified change in .github/scripts/download-bundled/jit-ir.sh, ext/opcache/jit/ir/.gitignore, ext/opcache/jit/ir/dynasm/dasm_arm64.lua, ext/opcache/jit/ir/ir.c, ext/opcache/jit/ir/ir.h (not in trivial allowlist) (+10)\n\nEvidence (reproducible signals):\n  - [protected_path_touched] touches .github/scripts/download-bundled/jit-ir.sh\n  - [diff_too_large] 2228 changed lines\n  - [non_trivial_code_change] unverified change in .github/scripts/download-bundled/jit-ir.sh, ext/opcache/jit/ir/.gitignore, ext/opcache/jit/ir/dynasm/dasm_arm64.lua, ext/opcache/jit/ir/ir.c, ext/opcache/jit/ir/ir.h (not in trivial allowlist)\n\nWhat Gatekeeper did NOT do:\n  - did not merge, deploy, delete, or force-push anything\n  - did not execute any untrusted PR code\n  - did not auto-fix (stopped by policy / fail-closed allowlist)\n\nNext step for the human reviewer: inspect the flagged lines above, then merge, request changes, or close the PR. This pack is the full record \u2014 nothing else is needed to decide.",
+  "fix_suggestion": "",
+  "patch": "",
+  "patch_validation": {},
+  "test_passed": null,
+  "ci_status": null,
+  "pr_meta": null,
+  "cancelled": false,
+  "duration_ms": 1870
+}
