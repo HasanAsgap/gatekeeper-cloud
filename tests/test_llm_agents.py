@@ -812,3 +812,32 @@ def test_reviewer_prompt_marks_still_truncated_diff(monkeypatch):
     assert f"diff truncated at {MAX_REVIEWER_DIFF_CHARS} chars" in user_text
     assert "do NOT report apparently cut-off code as a defect" in user_text
     assert "never report code that looks cut off" in system_text
+
+
+def test_js_multiline_template_literal_is_not_syntax_error():
+    """Ronde 9 (nodejs#66459): a new .js file whose multi-line template
+    literals hold braces/parens must not produce syntax_error. The old
+    per-line stripper forgot an open backtick at each line end, so the
+    closing backtick swallowed the real closers on its line and faked an
+    "unmatched closing '}'" on a valid merged file."""
+    from gatekeeper_cloud.messages import PRInput
+    from gatekeeper_cloud.orchestrator import Orchestrator
+
+    diff = (
+        "diff --git a/test/parallel/test-cli-no-jitless.js b/test/parallel/test-cli-no-jitless.js\n--- /dev/null\n+++ b/test/parallel/test-cli-no-jitless.js\n"
+        "@@ -0,0 +1,12 @@\n"
+        "+'use strict';\n"
+        "+\n"
+        "+const wasm = `\n"
+        "+  const assert = require('assert');\n"
+        "+  new WebAssembly.Instance(new WebAssembly.Module(bytes));\n"
+        "+`;\n"
+        "+\n"
+        "+const worker = new Worker(`\n"
+        "+  const { parentPort } = require('worker_threads');\n"
+        "+  parentPort.postMessage(typeof WebAssembly);\n"
+        "+`, { eval: true });\n"
+        "+worker.on('message', common.mustCall((value) => assert.strictEqual(value, 'object')));\n"
+    )
+    result = Orchestrator().run(PRInput(title="deps,lib,tools: remove jitless and lite modes", diff=diff, source="test"))
+    assert "syntax_error" not in result.signals
