@@ -484,6 +484,7 @@ def _gemini_post_resilient(
     api_key: str,
     model: str,
     *args: Any,
+    only_models: tuple[str, ...] | None = None,
     **kwargs: Any,
 ) -> tuple[dict[str, Any], str]:
     """Call Gemini, falling back to other models on 404 and transient errors.
@@ -495,8 +496,21 @@ def _gemini_post_resilient(
     is treated the same way. Any other status (400/401/403) is raised
     immediately — retrying a bad key with a different model helps nobody.
     Returns (response_json, model_actually_used).
+
+    ``only_models`` pins the candidate list (used by round 2 — see
+    ``call_llm_reviewer``): when a model just answered round 1 seconds
+    ago, re-trying it is the highest-probability path, and walking the
+    fallback chain on a timeout restarts a long generation from scratch
+    per candidate. Observed 6 Dec 2026: round 2 burned ~47 s that way
+    (20 s timeout + 1 s sleep per candidate) and the run died at 53.7 s
+    with a stub fallback — the chain turned one slow model into a
+    guaranteed near-60 s Vercel-budget kill.
     """
-    candidates = [model] + [m for m in GEMINI_MODEL_FALLBACKS if m != model]
+    candidates = (
+        list(only_models)
+        if only_models
+        else [model] + [m for m in GEMINI_MODEL_FALLBACKS if m != model]
+    )
     last_exc: Exception | None = None
     for candidate in candidates:
         try:
@@ -889,10 +903,28 @@ def call_llm_reviewer(
     fetch_calls: list[dict[str, Any]] = []
     rounds = 1
     total_tokens = 0
+    # Wall-clock budget for the whole reviewer call (round 1 + round 2 +
+    # optional retry). Vercel Hobby kills the function at 60 s, so round 2
+    # must never be allowed to burn the whole budget on its own.
+    t_start = time.monotonic()
+
+    def _round2_timeout() -> int:
+        """Timeout for a round-2 post: 40 s max, less when round 1 was slow.
+
+        Clamped to [10, 40] s against a 55 s self-imposed ceiling, so the
+        reviewer always returns (stub fallback included) before Vercel's
+        60 s kill. A single slow round 2 must fail fast and honest, never
+        hang the run into a serverless timeout with no verdict at all.
+        """
+        remaining = 55.0 - (time.monotonic() - t_start)
+        return max(10, min(40, int(remaining)))
 
     def _do_post(
         prompt_text: str,
         tools_override: list[dict[str, Any]] | None = None,
+        *,
+        timeout: int = 20,
+        model_override: str | None = None,
     ) -> tuple[list[dict[str, Any]], str, int, str]:
         """One reviewer POST; returns (tool_calls, text, tokens, model_used).
 
@@ -902,17 +934,25 @@ def call_llm_reviewer(
         submitting its review — the review came back empty. With the fetch
         tool undeclared, round 2 can only submit the review (or return
         JSON text, which the caller parses as a fallback).
+
+        ``model_override`` pins the post to one model with no fallback
+        walk (round 2 only — see below): the model that served round 1
+        just proved itself live seconds ago, so it is the
+        highest-probability pool for round 2, and a fresh 20 s timeout
+        per fallback candidate is what killed round 2 on 6 Dec 2026
+        (53.7 s run, stub fallback, 0 findings).
         """
         post_tools = tools_override if tools_override is not None else tools
         if cfg.provider == "gemini":
             data, used = _gemini_post_resilient(
                 cfg.api_key,
-                cfg.model,
+                model_override or cfg.model,
                 prompt_text,
                 system=system_prompt,
                 tools=post_tools,
                 max_tokens=600,
-                timeout=20,
+                timeout=timeout,
+                only_models=(model_override,) if model_override else None,
             )
             return (
                 _extract_tool_calls_gemini(data),
@@ -927,7 +967,7 @@ def call_llm_reviewer(
             system=system_prompt,
             tools=post_tools,
             max_tokens=600,
-            timeout=20,
+            timeout=timeout,
         )
         return (
             _extract_tool_calls_anthropic(data),
@@ -1016,8 +1056,15 @@ def call_llm_reviewer(
                         "auth_issues, severity, explanation."
                     )
                     # Round 2 reviews only: no fetch tool declared (see _do_post).
+                    # Round 2 also reuses the model that served round 1
+                    # (single attempt, budget-aware timeout, no fallback
+                    # walk — 6 Dec 2026 regression: the walk burned ~47 s
+                    # and the run died at 53.7 s with a stub fallback).
                     tool_calls2, text2, tokens2, model_used2 = _do_post(
-                        round2_prompt, tools_override=REVIEW_TOOL_DECLARATIONS
+                        round2_prompt,
+                        tools_override=REVIEW_TOOL_DECLARATIONS,
+                        timeout=_round2_timeout(),
+                        model_override=model_used,
                     )
                     total_tokens += tokens2
                     review2, fetch_requests2, repo_actions2 = _split_calls(tool_calls2)
@@ -1055,7 +1102,10 @@ def call_llm_reviewer(
                         )
                         try:
                             tool_calls3, text3, tokens3, model_used3 = _do_post(
-                                retry_prompt, tools_override=REVIEW_TOOL_DECLARATIONS
+                                retry_prompt,
+                                tools_override=REVIEW_TOOL_DECLARATIONS,
+                                timeout=_round2_timeout(),
+                                model_override=model_used,
                             )
                             total_tokens += tokens3
                             review3, _, repo_actions3 = _split_calls(tool_calls3)

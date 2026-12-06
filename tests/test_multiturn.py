@@ -222,6 +222,48 @@ def test_round2_post_failure_falls_back(monkeypatch):
     assert raw.fetch_calls[0]["outcome"] == "error"
 
 
+def test_round2_reuses_round1_model_without_fallback_walk(monkeypatch):
+    """Regression (6 Dec 2026, live runs 53.7 s / 53.5 s, stub fallback):
+    round 2 walked the fallback chain on timeout (20 s per candidate) and
+    died at ~53 s with 0 findings. Round 2 must reuse the model that
+    served round 1 — one attempt, longer budget-aware timeout, no walk.
+
+    Round 1: flash times out, lite answers with a fetch call. Round 2 must
+    go straight to lite (not flash again) with timeout 40, and the run must
+    finish in exactly 3 HTTP posts.
+    """
+    calls = []
+    queue = [
+        httpx.TimeoutException("flash hang"),
+        _gemini_calls_response([_fetch_call()]),
+        _gemini_calls_response([("submit_security_review", _review_args())]),
+    ]
+
+    def _post(url, **kwargs):
+        calls.append((url, kwargs.get("timeout")))
+        item = queue.pop(0)
+        if isinstance(item, Exception):
+            raise item
+        return item
+
+    monkeypatch.setattr(httpx, "post", _post)
+    raw = call_llm_reviewer(
+        "Refactor payout approval", "", "+authz.check(user, \"payout:approve\")\n",
+        ["non_trivial_code_change"],
+        fetch_file=lambda p, r: ("excerpt", True),
+        fetchable_paths=["app/authz.py"],
+    )
+    assert raw.ok and raw.rounds == 2
+    assert raw.review.get("severity") == "critical"
+    assert len(calls) == 3, f"expected exactly 3 posts, got {calls}"
+    assert "models/gemini-3.5-flash:" in calls[0][0] and calls[0][1] == 20
+    assert "gemini-3.5-flash-lite" in calls[1][0] and calls[1][1] == 20
+    # Round 2: same model as round 1 (lite), longer timeout, no flash retry.
+    assert "gemini-3.5-flash-lite" in calls[2][0]
+    assert "models/gemini-3.5-flash:" not in calls[2][0]
+    assert calls[2][1] == 40
+
+
 def test_fetch_with_review_already_submitted_is_ignored(monkeypatch):
     posted = _queued_post(monkeypatch, [
         _gemini_calls_response([
