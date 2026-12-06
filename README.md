@@ -36,7 +36,7 @@ Hobby $0, deployed Dec 1, 2026, 15:17 WIB — no card, no payment). Try
 `/healthz` for liveness, or run a fixture PR from the dashboard — no tokens,
 no signup.
 
-[![uptime](https://github.com/HasanAsgap/gatekeeper-cloud/actions/workflows/uptime.yml/badge.svg)](https://github.com/HasanAsgap/gatekeeper-cloud/actions/workflows/uptime.yml)
+[![uptime](https://github.com/HasanAsgap/gatekeeper-cloud/actions/workflows/uptime.yml/badge.svg)](https://github.com/HasanAsgap/gatekeeper-cloud/actions/workflows/uptime.yml) [![CI](https://github.com/HasanAsgap/gatekeeper-cloud/actions/workflows/ci.yml/badge.svg)](https://github.com/HasanAsgap/gatekeeper-cloud/actions/workflows/ci.yml)
 
 > **Sprint honesty statement.** All application code, agent prompts, and agent
 > logic in this repository were written during the Zyrelyx sprint window,
@@ -63,11 +63,12 @@ no signup.
    run card shows the model that actually served it plus the run duration.
    Stub output is never presented as LLM output.
 6. Try the **Kill Switch** on the slow run and watch it terminate mid-flight.
-7. Click **⚡ Compare** on any **Neuro-Symbolic AI Lift** fixture — static rules
+7. Click **⚡ Compare** on any of the **four Neuro-Symbolic AI Lift** fixtures — static rules
    vs live AI side by side (1–3 LLM calls: a 2nd round only when the reviewer
    fetches another file): a zero-regex indirect injection,
-   a missing-ownership IDOR on payouts, and a double-spend race that the
-   deterministic gate misses and live Gemini + PolicyGate blocks.
+   a missing-ownership IDOR on payouts, a double-spend race, and the
+   multi-turn auth check (static: escalate → live: block) — all four are
+   cases the deterministic gate misses and live Gemini + PolicyGate blocks.
    `python -m gatekeeper_cloud.eval --live` reports the same thing as a
    **Live AI Semantic Recall** metric (skips cleanly without an LLM key).
    GOV-881 — the zero-regex injection from the earlier Carbon review, whose
@@ -86,7 +87,7 @@ no signup.
    that would otherwise be critical is downgraded to an escalate-only
    finding on a proven guard-only fix (injection and PolicyGate vetoes
    still block).
-8. Try the **multi-turn demo** (`ai-multiturn-auth-check`, All tab): the diff
+8. Try the **multi-turn demo** (`ai-multiturn-auth-check`, ⚡ Compare in the **Neuro-Symbolic AI Lift** banner): the diff
    swaps a real `require_admin` check for `authz.check(...)`, and whether that
    is safe depends on `app/authz.py` — which the round-1 context cap hides.
    The reviewer may call `fetch_repo_file` once to read it (read-only,
