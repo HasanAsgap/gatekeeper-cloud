@@ -499,7 +499,7 @@ function renderAiLift(){
     `<div class="lift-banner"><h3 style="margin:.2rem 0">⚡ Neuro-Symbolic AI Lift — what the AI adds</h3>
      <small>Static rules alone cannot safely decide these cases — every one of them
      slips through the deterministic gate. One click runs both modes side by side
-     (deterministic: 0 LLM calls, live: 1–2 LLM calls — a 2nd round only when the reviewer fetches another file) and shows the exact risk lift.</small>
+     (deterministic: 0 LLM calls, live: 1–3 LLM calls — a 2nd round only when the reviewer fetches another file, +1 retry only if round 2 comes back empty) and shows the exact risk lift.</small>
      ${lift.map(f => `<div class="fixture" style="margin-top:.6rem"><small><b>${esc(f.title)}</b><br>${esc(f.id)} · static: ${esc(f.expected_verdict)} → live: <b>${esc(f.expected_live_verdict)}</b><br>${esc(f.live_note||'')}</small>
      <button class="primary" onclick="runCompare('${esc(f.id)}')">⚡ Compare</button></div>`).join('')}</div>`;
 }
@@ -636,8 +636,11 @@ function showResult(j, terminal){
      ${pipelineBar(j)}
      <p>${esc(j.summary)}</p>
      ${diff ? diffBlock(diff, 'View diff') : ''}
-     <h3>Why</h3><ul>${j.reasons.map(r=>`<li>${esc(r)}</li>`).join('')||'<li>no risk signals</li>'}</ul>
-     ${j.llm_review && j.llm_review.ran ? `<h3>LLM reviewer (${esc(j.llm_review.provider)} · ${esc(j.llm_review.model)})</h3><p>${esc(j.llm_review.explanation || 'No explanation returned.')}</p>` : ''}
+     <h3>Why — all risk signals (deterministic gate + LLM reviewer)</h3><ul>${j.reasons.map(r=>`<li>${esc(r)}</li>`).join('')||'<li>no risk signals</li>'}</ul>
+     ${(()=>{const lr = j.llm_review || {}; if(!lr.ran) return '';
+       const n = (a)=>((a||[]).length);
+       const total = n(lr.auth_issues)+n(lr.risk_findings)+n(lr.subtle_bugs);
+       return `<h3>LLM reviewer (${esc(lr.provider)} · ${esc(lr.model)})</h3><p>${esc(lr.explanation || 'No explanation returned.')}</p><p><small>LLM findings: ${total} total — ${n(lr.auth_issues)} auth issues · ${n(lr.risk_findings)} risk findings · ${n(lr.subtle_bugs)} subtle bugs. (The Why list above combines these with deterministic-gate signals, so its count differs.)</small></p>`;})()}
      ${(()=>{const lr = j.llm_review || {}; if(!lr.ran) return '';
        const fc = lr.fetch_calls || [];
        // Round 2 section: show it when a second round ran OR any fetch was
