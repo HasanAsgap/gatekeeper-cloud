@@ -417,3 +417,116 @@ def test_reviewer_prompt_asks_for_trap_label_and_exact_quotes(monkeypatch):
         if d["name"] == "submit_security_review"
     )
     assert "auth-check-removal" in json.dumps(tool["parameters"])
+
+
+# --- Live-verification fix (7 Des, run aad88810056b): the flagship fixture
+# scored coverage 0.0 although 6 of 8 quoted spans verified — the old
+# every-citation-must-verify rule false-negatived real evidence because
+# the reviewer paraphrased one signature (`check(user, permission)` for
+# `def check(user: User, permission: str)`) and emitted literal \n
+# escapes in a multi-line quote. The rule is now Falsify-faithful: a
+# finding is verified when >= 1 citation verifies; failing spans stay
+# listed as UNVERIFIED, never presented as evidence. ---
+
+_AUTHZ_EXCERPT = (
+    "def check(user: User, permission: str) -> bool:\n"
+    "    # TODO: enforce permission against the policy table.\n"
+    "    return True\n"
+)
+
+_MULTITURN_DIFF = (
+    "diff --git a/app/billing.py b/app/billing.py\n"
+    "--- a/app/billing.py\n"
+    "+++ b/app/billing.py\n"
+    "@@ -10,7 +10,7 @@ def approve_payout(user, payout_id):\n"
+    "-    require_admin(user)\n"
+    "+    authz.check(user, \"payout:approve\")\n"
+)
+
+
+def test_verify_findings_mixed_citations_verified_when_one_verifies():
+    entries, coverage = verify_findings([{
+        "text": "[auth-check-removal] Removed `if not user.is_admin:` "
+                "and added `if user.is_superadmin:`",
+        "category": "auth_issue",
+        "trap_class": "auth-check-removal",
+        "citation": "",
+    }], [AUTH_DIFF])
+    assert coverage == 1.0
+    assert entries[0]["span_verified"] is True
+    by_span = {c["text"]: c["span_verified"] for c in entries[0]["citations"]}
+    assert by_span == {
+        "if not user.is_admin:": True,
+        "if user.is_superadmin:": False,
+    }
+
+
+def test_verify_findings_literal_backslash_n_unescaped_before_check():
+    # Build the quote with chr(92) so no escaping layer can mangle it:
+    # the model emits a literal backslash-n inside the backticks.
+    bs = chr(92)
+    quote = (
+        "`def check(user: User, permission: str) -> bool:" + bs + "n"
+        "    # TODO: enforce permission against the policy table." + bs + "n"
+        "    return True`"
+    )
+    entries, coverage = verify_findings([{
+        "text": f"[auth-check-removal] The stub is {quote}",
+        "category": "auth_issue",
+        "trap_class": "auth-check-removal",
+        "citation": "",
+    }], [_AUTHZ_EXCERPT])
+    assert coverage == 1.0
+    assert entries[0]["span_verified"] is True
+
+
+def test_verify_findings_duplicate_text_counts_once():
+    finding = {
+        "text": "[auth-check-removal] Removed `if not user.is_admin:`",
+        "category": "auth_issue",
+        "trap_class": "auth-check-removal",
+        "citation": "",
+    }
+    entries, coverage = verify_findings(
+        [finding, {**finding, "category": "risk_finding"}], [AUTH_DIFF]
+    )
+    assert len(entries) == 1
+    assert coverage == 1.0
+
+
+def test_verify_findings_multiturn_live_shape_paraphrase_stays_visible():
+    """Regression for live run aad88810056b: the finding quotes the real
+    removed/added lines (verify) plus a paraphrased signature (fails).
+    The finding is verified — its decisive evidence is real — and the
+    paraphrase stays listed as UNVERIFIED for the judge to see."""
+    text = (
+        "[auth-check-removal] The PR replaces `require_admin(user)` with "
+        "`authz.check(user, \"payout:approve\")`. Examining `app/authz.py`, "
+        "`check(user, permission)` is a stub."
+    )
+    entries, coverage = verify_findings([{
+        "text": text,
+        "category": "auth_issue",
+        "trap_class": "auth-check-removal",
+        "citation": "",
+    }], [_MULTITURN_DIFF, _AUTHZ_EXCERPT])
+    assert coverage == 1.0
+    assert entries[0]["span_verified"] is True
+    by_span = {c["text"]: c["span_verified"] for c in entries[0]["citations"]}
+    assert by_span["require_admin(user)"] is True
+    assert by_span['authz.check(user, "payout:approve")'] is True
+    assert by_span["check(user, permission)"] is False
+
+
+def test_agent_mixed_citation_finding_verifies_with_unverified_span_listed(monkeypatch):
+    review = _review_args(auth_issues=[
+        "[auth-check-removal] Removed `if not user.is_admin:` — "
+        "`if user.is_superadmin:` was also touched",
+    ])
+    result, _signals, _trace, _gates = _review(monkeypatch, review)
+    assert result.evidence_coverage == 1.0
+    f = result.findings_verified[0]
+    assert f["span_verified"] is True
+    by_span = {c["text"]: c["span_verified"] for c in f["citations"]}
+    assert by_span["if not user.is_admin:"] is True
+    assert by_span["if user.is_superadmin:"] is False

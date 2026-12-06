@@ -883,8 +883,10 @@ class LLMReviewerAgent:
         # (whitespace-normalised) of the diff, the repo context, or a
         # file excerpt actually fetched this run. Citations that fail
         # are marked UNVERIFIED in findings_verified and are never
-        # presented as evidence; coverage is the share of findings
-        # whose citations all verify (None when there are no findings).
+        # presented as evidence; coverage is the share of findings with
+        # at least one verifying citation (Falsify's resolved-by-verified-
+        # evidence rule; failing spans stay visible as UNVERIFIED).
+        # Identical findings count once. None when there are no findings.
         _finding_items = (
             [{**c, "category": "auth_issue"} for c in auth_items]
             + [{**c, "category": "subtle_bug"} for c in subtle_items]

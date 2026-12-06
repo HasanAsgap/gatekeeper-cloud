@@ -9,12 +9,25 @@ marked UNVERIFIED and is never presented as evidence.
 Rules (deliberately conservative, Falsify-style):
   - Verification is purely textual: ``verify_span`` checks the normalised
     span against normalised source text. No LLM judgement, no guessing.
-  - A finding is "verified" only when it carries at least one citation
-    AND every citation it carries verifies. A finding with no citation
-    carries no verified evidence, so it counts as UNVERIFIED.
+  - A finding is "verified" when it carries at least one citation AND
+    at least one of its citations verifies — Falsify's own definition
+    of evidence coverage (a sub-claim resolved by verified evidence),
+    with one deliberate tightening: citations that fail are NOT dropped
+    silently the way Falsify drops them; they stay listed as UNVERIFIED
+    on the run card, so a judge sees exactly which quotes failed. A
+    finding with no citation at all carries no verified evidence, so it
+    counts as UNVERIFIED. (An earlier stricter variant required EVERY
+    citation to verify; live verification on the flagship fixture
+    showed that rule false-negatives real evidence — the reviewer
+    quoted six verifying spans plus one paraphrased signature,
+    `check(user, permission)` for `def check(user: User, permission:
+    str)`, and the whole finding scored UNVERIFIED. The evidence was
+    real; the paraphrase is now visible as unverified instead.)
   - ``evidence_coverage`` = verified findings / total findings. A run
     with zero findings reports ``None`` (honest "nothing to verify"),
     never a fake 1.0.
+  - Identical findings (same text in two categories) count ONCE: one
+    atomic claim, one entry.
   - ``trap_class`` is taken ONLY from the reviewer's own label (a
     ``[trap-class]`` prefix, a ``trap:``/``trap_class:`` prefix, or a
     structured ``trap_class`` field). A label outside the allowed list,
@@ -93,11 +106,20 @@ def verify_span(span: str, sources: list[str]) -> bool:
 
 
 def extract_citations(text: str) -> list[str]:
-    """Quoted code/doc spans inside a finding, in order, de-duplicated."""
+    """Quoted code/doc spans inside a finding, in order, de-duplicated.
+
+    Models often emit multi-line quotes with literal ``\\n`` escapes
+    (JSON string content leaking into the finding text); unescape those
+    to real newlines/tabs before the span is checked, or every
+    multi-line quote would fail verification as a formatting artifact
+    rather than as fabricated evidence. The quote is still verified by
+    exact substring after normalisation — only its escapes are undone.
+    """
     seen: set[str] = set()
     out: list[str] = []
     for m in _CITATION_RE.finditer(text or ""):
         span = (m.group(1) if m.group(1) is not None else m.group(2) or "").strip()
+        span = span.replace("\\n", "\n").replace("\\t", "\t").replace('\\"', '"').strip()
         if len(span) >= _MIN_CITATION_LEN and span not in seen:
             seen.add(span)
             out.append(span)
@@ -174,14 +196,25 @@ def verify_findings(
 
     Each returned entry is ``{"text", "category", "trap_class",
     "citations": [{"text", "span_verified"}], "span_verified"}`` where
-    ``span_verified`` is True only when the finding carries >= 1
-    citation and every citation verifies. Returns the entries plus the
+    ``span_verified`` is True when the finding carries >= 1 citation and
+    at least one of them verifies (Falsify's resolved-by-verified-
+    evidence rule; failing spans stay listed as UNVERIFIED, never
+    presented as evidence). Identical findings (same text in two
+    categories) count once. Returns the entries plus the
     evidence-coverage share (verified / total), or ``None`` when there
     are no findings at all.
     """
+    seen_texts: set[str] = set()
+    deduped: list[dict[str, Any]] = []
+    for finding in findings:
+        key = normalize_ws(str(finding.get("text", "") or ""))
+        if not key or key in seen_texts:
+            continue
+        seen_texts.add(key)
+        deduped.append(finding)
     verified_entries: list[dict[str, Any]] = []
     verified_count = 0
-    for finding in findings:
+    for finding in deduped:
         text = str(finding.get("text", "") or "")
         spans = extract_citations(text)
         explicit = str(finding.get("citation", "") or "").strip()
@@ -191,7 +224,7 @@ def verify_findings(
             {"text": span, "span_verified": verify_span(span, sources)}
             for span in spans
         ]
-        span_verified = bool(citations) and all(c["span_verified"] for c in citations)
+        span_verified = bool(citations) and any(c["span_verified"] for c in citations)
         verified_count += 1 if span_verified else 0
         verified_entries.append({
             "text": text,
