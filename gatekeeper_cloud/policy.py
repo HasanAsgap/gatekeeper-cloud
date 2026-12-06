@@ -47,6 +47,7 @@ class Action(str, Enum):
     WRITE_COMMENT = "write_comment"  # post an escalation comment / report
     RUN_TESTS = "run_tests"          # sandboxed, fixture-owned tests only
     READ_FILE = "read_file"
+    FETCH_EXTERNAL = "fetch_external"  # read-only fetch to an allowlisted host (OSV.dev only, ronde 19 F-9)
 
 
 # Actions each agent is allowed to *request*. The gate still checks the
@@ -57,7 +58,7 @@ AGENT_TOOLS: dict[str, frozenset[Action]] = {
     "test_runner": frozenset({Action.RUN_TESTS, Action.READ_FILE}),
     "safe_fixer": frozenset({Action.WRITE_PATCH, Action.READ_FILE}),
     "escalation_writer": frozenset({Action.WRITE_COMMENT, Action.READ_FILE}),
-    "orchestrator": frozenset({Action.WRITE_COMMENT, Action.READ_FILE}),
+    "orchestrator": frozenset({Action.WRITE_COMMENT, Action.READ_FILE, Action.FETCH_EXTERNAL}),
 }
 
 
@@ -381,6 +382,22 @@ class PolicyGate:
                     f"(kinds={kinds}, lines={context.get('changed_lines')}, "
                     f"files={context.get('files')}). Escalate instead."
                 )
+        if action is Action.FETCH_EXTERNAL:
+            # Ronde 19 F-9 (retrieval live): the ONLY external host any
+            # agent may fetch is api.osv.dev (OSV.dev advisory lookup,
+            # read-only, no key). Any other host is DENIED by the gate and
+            # recorded in the trace — an LLM can never redirect a fetch.
+            host = str(context.get("host", "") or "").strip().lower()
+            if host != "api.osv.dev":
+                return False, (
+                    f"FETCH ALLOWLIST: host '{host or '(none)'}' is not allowlisted — "
+                    "only api.osv.dev may be fetched (OSV.dev advisory lookup). "
+                    f"(requested by {agent}). Treated as injection/escalation evidence."
+                )
+            return True, (
+                "allowed: read-only external fetch to api.osv.dev "
+                "(OSV.dev advisory lookup, no key)"
+            )
         if action is Action.READ_FILE:
             # Distinguish the two read_file records a fetching run logs
             # (fix ronde 2): the reviewer's standing permission to read the
