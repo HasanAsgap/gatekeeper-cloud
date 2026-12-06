@@ -1,6 +1,6 @@
 # Gatekeeper Cloud
 
-## Verified results — HEAD `262809b` (Dec 6, 2026, re-runnable from this repo)
+## Verified results — HEAD `d0e085f` (Dec 6, 2026, re-runnable from this repo)
 
 | Check | Result |
 |---|---|
