@@ -21,6 +21,11 @@ on:
         required: false
         type: string
         default: "block"
+      post-comment:
+        description: "Post verdict as PR comment + Check Run + suggested patch"
+        required: false
+        type: string
+        default: "true"
     secrets:
       GEMINI_API_KEY:
         required: false
@@ -32,7 +37,8 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
-      pull-requests: read
+      pull-requests: write
+      checks: write
     steps:
       - name: Checkout target repo
         uses: actions/checkout@v4
@@ -53,3 +59,5 @@ jobs:
         with:
           mode: ${{ inputs.mode }}
           fail-on: ${{ inputs.fail-on }}
+          post-comment: ${{ inputs.post-comment }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
