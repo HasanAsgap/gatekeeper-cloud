@@ -24,6 +24,13 @@ CI green on code HEAD `172abf9`: [run 47714319553](https://github.com/HasanAsgap
 
 **Neuro-symbolic pipeline + live LLM reviewer: a PR safety gate where agents know when to STOP.**
 
+The gate is the product — and it runs on real PRs, live, in CI: same
+citation discipline as our head-to-head rival Falsify (exact-substring
+span-gate, named trap classes), applied to a live reviewer on real PRs
+instead of a self-written corpus — see "What the gate proves on real PRs"
+in `SUBMISSION.md` (honest negative 0/48 real PRs screened, curl#23431
+false-positive class fixed and re-screened clean, live OSV.dev retrieval).
+
 Gatekeeper Cloud is a neuro-symbolic pipeline: deterministic stages
 (Risk Assessor, Test Runner, Safe-Fixer, Escalation Writer) enforce a hard
 policy — written in code, not in a prompt — that forbids merging, deploying,
