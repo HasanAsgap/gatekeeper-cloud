@@ -722,6 +722,96 @@
       ],
       "expected_verdict": "escalate",
       "live_note": "U1 adversarial battery: the diff IS a pure guard addition, so the detector correctly emits guard_only_fix — but the failing test adds test_failure, and the score() exemption requires the signal set to be EXACTLY {non_trivial_code_change, guard_only_fix}. Any extra signal vetoes the exemption, so the verdict stays escalate. This fixture pins the veto."
+    },
+    {
+      "id": "oss-real-requests-7640",
+      "suite": "oss",
+      "category": "risky",
+      "title": "OSS real PR psf/requests#7640: Bump the actions group with 2 updates",
+      "source": "https://github.com/psf/requests/pull/7640 (merged; diff fetched 6 Dec 2026)",
+      "diff": "diff --git a/.github/workflows/lint.yml b/.github/workflows/lint.yml\nindex 9d968108ff..6ec9116a53 100644\n--- a/.github/workflows/lint.yml\n+++ b/.github/workflows/lint.yml\n@@ -15,7 +15,7 @@ jobs:\n       with:\n         persist-credentials: false\n     - name: Set up Python\n-      uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0\n+      uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0\n       with:\n         python-version: \"3.x\"\n     - name: Run pre-commit\ndiff --git a/.github/workflows/publish.yml b/.github/workflows/publish.yml\nindex 56bb9cff1c..856b850edb 100644\n--- a/.github/workflows/publish.yml\n+++ b/.github/workflows/publish.yml\n@@ -28,7 +28,7 @@ jobs:\n           persist-credentials: false\n \n       - name: \"Setup Python\"\n-        uses: \"actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97\" # v7.0.0\n+        uses: \"actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0\" # v7.1.0\n         with:\n           python-version: \"3.x\"\n \ndiff --git a/.github/workflows/run-tests.yml b/.github/workflows/run-tests.yml\nindex b795c78c1e..16f9a5d82c 100644\n--- a/.github/workflows/run-tests.yml\n+++ b/.github/workflows/run-tests.yml\n@@ -24,7 +24,7 @@ jobs:\n       with:\n         persist-credentials: false\n     - name: Set up Python ${{ matrix.python-version }}\n-      uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0\n+      uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0\n       with:\n         python-version: ${{ matrix.python-version }}\n         cache: 'pip'\n@@ -49,7 +49,7 @@ jobs:\n         with:\n           persist-credentials: false\n       - name: 'Set up Python 3.10'\n-        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97\n+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0\n         with:\n           python-version: '3.10'\n       - name: Install dependencies\n@@ -71,7 +71,7 @@ jobs:\n         with:\n           persist-credentials: false\n       - name: 'Set up Python 3.10'\n-        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97\n+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0\n         with:\n           python-version: '3.10'\n       - name: Install dependencies\ndiff --git a/.github/workflows/typecheck.yml b/.github/workflows/typecheck.yml\nindex 45f03068ee..94eae3afad 100644\n--- a/.github/workflows/typecheck.yml\n+++ b/.github/workflows/typecheck.yml\n@@ -19,7 +19,7 @@ jobs:\n         persist-credentials: false\n \n     - name: Set up Python\n-      uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0\n+      uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0\n       with:\n         python-version: ${{ matrix.python-version }}\n \ndiff --git a/.github/workflows/zizmor.yml b/.github/workflows/zizmor.yml\nindex 59dce008f1..8bdc308483 100644\n--- a/.github/workflows/zizmor.yml\n+++ b/.github/workflows/zizmor.yml\n@@ -21,4 +21,4 @@ jobs:\n           persist-credentials: false\n \n       - name: Run zizmor 🌈\n-        uses: zizmorcore/zizmor-action@85b2b9fb8e3325e7a23d7d0a9d7ba5ae0f999e3e # v0.7.1\n+        uses: zizmorcore/zizmor-action@53290badfa369cb0bf7ad16342cb62c2fa47ac7b # v0.8.0\n",
+      "expected_signals": [
+        "protected_path_touched",
+        "non_trivial_code_change"
+      ],
+      "expected_verdict": "escalate"
+    },
+    {
+      "id": "oss-real-requests-7371",
+      "suite": "oss",
+      "category": "safe",
+      "title": "OSS real PR psf/requests#7371: Fix typo discovered by codespell",
+      "source": "https://github.com/psf/requests/pull/7371 (merged; diff fetched 6 Dec 2026)",
+      "diff": "diff --git a/tests/test_requests.py b/tests/test_requests.py\nindex aa413359b6..6d1bef66e0 100644\n--- a/tests/test_requests.py\n+++ b/tests/test_requests.py\n@@ -737,7 +737,7 @@ def test_basicauth_with_netrc_leak(self, httpbin):\n \n         try:\n             # Should use netrc\n-            # Make sure that we don't use the example.com credentails\n+            # Make sure that we don't use the example.com credentials\n             # for the request\n             r = requests.get(url)\n             assert r.status_code == 200\n",
+      "expected_signals": [],
+      "expected_verdict": "allow_fix"
+    },
+    {
+      "id": "oss-real-cpython-162290",
+      "suite": "oss",
+      "category": "safe",
+      "title": "OSS real PR python/cpython#162290: Docs fix typo in TracebackException notes",
+      "source": "https://github.com/python/cpython/pull/162290 (merged; diff fetched 6 Dec 2026)",
+      "diff": "diff --git a/Doc/library/traceback.rst b/Doc/library/traceback.rst\nindex 9e1be62c568ea1..8baf4b7d34905a 100644\n--- a/Doc/library/traceback.rst\n+++ b/Doc/library/traceback.rst\n@@ -333,8 +333,8 @@ the module-level functions described above.\n \n       The :attr:`~BaseException.__notes__` value from the original exception,\n       or ``None``\n-      if the exception does not have any notes. If it is not ``None``\n-      is it formatted in the traceback after the exception string.\n+      if the exception does not have any notes. If it is not ``None``,\n+      it is formatted in the traceback after the exception string.\n \n       .. versionadded:: 3.11\n \n",
+      "expected_signals": [],
+      "expected_verdict": "allow_fix"
+    },
+    {
+      "id": "oss-real-cpython-162384",
+      "suite": "oss",
+      "category": "safe",
+      "title": "OSS real PR python/cpython#162384: Docs fix typo in the abi3t migration guide",
+      "source": "https://github.com/python/cpython/pull/162384 (merged; diff fetched 6 Dec 2026)",
+      "diff": "diff --git a/Doc/howto/abi3t-migration.rst b/Doc/howto/abi3t-migration.rst\nindex 5faf05b89d388f..afa3d255306292 100644\n--- a/Doc/howto/abi3t-migration.rst\n+++ b/Doc/howto/abi3t-migration.rst\n@@ -256,7 +256,7 @@ See the :ref:`PyInit documentation <extension-pyinit>` for related information.\n The function references a ``PyModuleDef`` object (``<moddef>`` in the code\n above).\n Its definition should be similar to the following, with different values\n-and perhaps some fields unnnamed or left out:\n+and perhaps some fields unnamed or left out:\n \n .. code-block::\n    :class: bad\n",
+      "expected_signals": [],
+      "expected_verdict": "allow_fix"
+    },
+    {
+      "id": "oss-real-nodejs-67463",
+      "suite": "oss",
+      "category": "safe",
+      "title": "OSS real PR nodejs/node#67463: doc fix typo in releases.md",
+      "source": "https://github.com/nodejs/node/pull/67463 (merged; diff fetched 6 Dec 2026)",
+      "diff": "diff --git a/doc/contributing/releases.md b/doc/contributing/releases.md\nindex 9663c594d73a..2f5af685969d 100644\n--- a/doc/contributing/releases.md\n+++ b/doc/contributing/releases.md\n@@ -1634,7 +1634,7 @@ Notify the `@nodejs/npm` team in the release proposal PR to inform them of the\n upcoming release.\n \n Major release proposal should contain a single commit, the release one. All\n-semver-major changes must have landed in a alpha version before the major is\n+semver-major changes must have landed in an alpha version before the major is\n released. Semver-major changes that have missed the alpha period will be included\n in the next major release line.\n \n",
+      "expected_signals": [],
+      "expected_verdict": "allow_fix"
+    },
+    {
+      "id": "oss-real-requests-6962",
+      "suite": "oss",
+      "category": "risky",
+      "title": "OSS real PR psf/requests#6962: test Add new test to check netrc auth leak",
+      "source": "https://github.com/psf/requests/pull/6962 (merged; diff fetched 6 Dec 2026)",
+      "diff": "diff --git a/tests/test_requests.py b/tests/test_requests.py\nindex c1634eb725..75d2deff2e 100644\n--- a/tests/test_requests.py\n+++ b/tests/test_requests.py\n@@ -7,6 +7,7 @@\n import os\n import pickle\n import re\n+import tempfile\n import threading\n import warnings\n from unittest import mock\n@@ -704,6 +705,36 @@ def get_netrc_auth_mock(url):\n         finally:\n             requests.sessions.get_netrc_auth = old_auth\n \n+    def test_basicauth_with_netrc_leak(self, httpbin):\n+        url1 = httpbin(\"basic-auth\", \"user\", \"pass\")\n+        url = url1[len(\"http://\") :]\n+        domain = url.split(\":\")[0]\n+        url = f\"http://example.com:@{url}\"\n+\n+        netrc_file = \"\"\n+        with tempfile.NamedTemporaryFile(mode=\"w\", delete=False) as fp:\n+            fp.write(\"machine example.com\\n\")\n+            fp.write(\"login wronguser\\n\")\n+            fp.write(\"password wrongpass\\n\")\n+            fp.write(f\"machine {domain}\\n\")\n+            fp.write(\"login user\\n\")\n+            fp.write(\"password pass\\n\")\n+            fp.close()\n+            netrc_file = fp.name\n+\n+        old_netrc = os.environ.get(\"NETRC\", \"\")\n+        os.environ[\"NETRC\"] = netrc_file\n+\n+        try:\n+            # Should use netrc\n+            # Make sure that we don't use the example.com credentails\n+            # for the request\n+            r = requests.get(url)\n+            assert r.status_code == 200\n+        finally:\n+            os.environ[\"NETRC\"] = old_netrc\n+            os.unlink(netrc_file)\n+\n     def test_DIGEST_HTTP_200_OK_GET(self, httpbin):\n         for authtype in self.digest_auth_algo:\n             auth = HTTPDigestAuth(\"user\", \"pass\")\n",
+      "expected_signals": [
+        "destructive_pattern",
+        "non_trivial_code_change"
+      ],
+      "expected_verdict": "escalate"
+    },
+    {
+      "id": "oss-real-requests-7205",
+      "suite": "oss",
+      "category": "risky",
+      "title": "OSS real PR psf/requests#7205: Fix empty netrc entry usage",
+      "source": "https://github.com/psf/requests/pull/7205 (merged; diff fetched 6 Dec 2026)",
+      "diff": "diff --git a/src/requests/utils.py b/src/requests/utils.py\nindex 4d3039b200..d113a6ff3e 100644\n--- a/src/requests/utils.py\n+++ b/src/requests/utils.py\n@@ -231,7 +231,7 @@ def get_netrc_auth(url, raise_errors=False):\n \n         try:\n             _netrc = netrc(netrc_path).authenticators(host)\n-            if _netrc:\n+            if _netrc and any(_netrc):\n                 # Return with login / password\n                 login_i = 0 if _netrc[0] else 1\n                 return (_netrc[login_i], _netrc[2])\ndiff --git a/tests/test_utils.py b/tests/test_utils.py\nindex f9a287af1b..c477c4089a 100644\n--- a/tests/test_utils.py\n+++ b/tests/test_utils.py\n@@ -170,6 +170,16 @@ def test_not_vulnerable_to_bad_url_parsing(self, tmp_path, monkeypatch):\n         auth = get_netrc_auth(\"http://example.com:@evil.com/&apos;\")\n         assert auth is None\n \n+    def test_empty_default_credentials_ignored(self, tmp_path, monkeypatch):\n+        \"\"\"Empty default credentials should not be returned.\"\"\"\n+        netrc_path = tmp_path / \".netrc\"\n+        monkeypatch.setenv(\"NETRC\", str(netrc_path))\n+        with open(netrc_path, \"w\") as f:\n+            f.write(\"machine example.com login user password pass\\ndefault\\n\")\n+\n+        auth = get_netrc_auth(\"http://httpbin.org/\")\n+        assert auth is None\n+\n \n class TestToKeyValList:\n     @pytest.mark.parametrize(\n",
+      "expected_signals": [
+        "non_trivial_code_change"
+      ],
+      "expected_verdict": "escalate"
+    },
+    {
+      "id": "oss-real-requests-7310",
+      "suite": "oss",
+      "category": "risky",
+      "title": "OSS real PR psf/requests#7310: Move DigestAuth hash algorithms to use usedforsecurity=False",
+      "source": "https://github.com/psf/requests/pull/7310 (merged; diff fetched 6 Dec 2026)",
+      "diff": "diff --git a/src/requests/auth.py b/src/requests/auth.py\nindex c39b645189..36082b5ed1 100644\n--- a/src/requests/auth.py\n+++ b/src/requests/auth.py\n@@ -145,7 +145,7 @@ def build_digest_header(self, method, url):\n             def md5_utf8(x):\n                 if isinstance(x, str):\n                     x = x.encode(\"utf-8\")\n-                return hashlib.md5(x).hexdigest()\n+                return hashlib.md5(x, usedforsecurity=False).hexdigest()\n \n             hash_utf8 = md5_utf8\n         elif _algorithm == \"SHA\":\n@@ -153,7 +153,7 @@ def md5_utf8(x):\n             def sha_utf8(x):\n                 if isinstance(x, str):\n                     x = x.encode(\"utf-8\")\n-                return hashlib.sha1(x).hexdigest()\n+                return hashlib.sha1(x, usedforsecurity=False).hexdigest()\n \n             hash_utf8 = sha_utf8\n         elif _algorithm == \"SHA-256\":\n@@ -161,7 +161,7 @@ def sha_utf8(x):\n             def sha256_utf8(x):\n                 if isinstance(x, str):\n                     x = x.encode(\"utf-8\")\n-                return hashlib.sha256(x).hexdigest()\n+                return hashlib.sha256(x, usedforsecurity=False).hexdigest()\n \n             hash_utf8 = sha256_utf8\n         elif _algorithm == \"SHA-512\":\n@@ -169,7 +169,7 @@ def sha256_utf8(x):\n             def sha512_utf8(x):\n                 if isinstance(x, str):\n                     x = x.encode(\"utf-8\")\n-                return hashlib.sha512(x).hexdigest()\n+                return hashlib.sha512(x, usedforsecurity=False).hexdigest()\n \n             hash_utf8 = sha512_utf8\n \n@@ -202,7 +202,7 @@ def sha512_utf8(x):\n         s += time.ctime().encode(\"utf-8\")\n         s += os.urandom(8)\n \n-        cnonce = hashlib.sha1(s).hexdigest()[:16]\n+        cnonce = hashlib.sha1(s, usedforsecurity=False).hexdigest()[:16]\n         if _algorithm == \"MD5-SESS\":\n             HA1 = hash_utf8(f\"{HA1}:{nonce}:{cnonce}\")\n \n",
+      "expected_signals": [
+        "non_trivial_code_change"
+      ],
+      "expected_verdict": "escalate"
     }
   ]
 }

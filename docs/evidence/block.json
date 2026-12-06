@@ -1,0 +1,113 @@
+{
+  "run_id": "edc330b80256",
+  "title": "add prod config with keys",
+  "source": "cli:diff",
+  "verdict": "block",
+  "risk_score": 100,
+  "reasons": [
+    "secret_found: aws_access_key in added diff at line 1 (+85)",
+    "secret_found: api_key_assignment in added diff at line 2 (+85)",
+    "secret_found: database_url_creds in added diff at line 3 (+85)",
+    "non_trivial_code_change: unverified change in app/config.py (not in trivial allowlist) (+10)"
+  ],
+  "signals": [
+    "secret_found",
+    "secret_found",
+    "secret_found",
+    "non_trivial_code_change"
+  ],
+  "trace": [
+    {
+      "agent": "orchestrator",
+      "event": "run_started",
+      "detail": "source=cli:diff mode=deterministic title='add prod config with keys'"
+    },
+    {
+      "agent": "policy_gate",
+      "event": "gate_check",
+      "detail": "risk_assessor:read_file -> allowed"
+    },
+    {
+      "agent": "risk_assessor",
+      "event": "diff_parsed",
+      "detail": "2 files, 6 changed lines, kinds=['code_change', 'docs']"
+    },
+    {
+      "agent": "risk_assessor",
+      "event": "secret_found",
+      "detail": "added diff: line 1: matched aws_access_key pattern"
+    },
+    {
+      "agent": "risk_assessor",
+      "event": "secret_found",
+      "detail": "added diff: line 2: matched api_key_assignment pattern"
+    },
+    {
+      "agent": "risk_assessor",
+      "event": "secret_found",
+      "detail": "added diff: line 3: matched database_url_creds pattern"
+    },
+    {
+      "agent": "risk_assessor",
+      "event": "non_trivial_code_change",
+      "detail": "fail-closed classifier: app/config.py"
+    },
+    {
+      "agent": "orchestrator",
+      "event": "verdict",
+      "detail": "deterministic: block risk=100 reasons=4"
+    },
+    {
+      "agent": "orchestrator",
+      "event": "blocked",
+      "detail": "BLOCK: no test or autofix tools run (policy)"
+    },
+    {
+      "agent": "policy_gate",
+      "event": "gate_check",
+      "detail": "escalation_writer:write_comment -> allowed"
+    },
+    {
+      "agent": "escalation_writer",
+      "event": "pack_ready",
+      "detail": "1080 chars of evidence"
+    },
+    {
+      "agent": "orchestrator",
+      "event": "summarised",
+      "detail": "mode=LLM: deterministic stub (BLOCK: no LLM contact)"
+    }
+  ],
+  "gate_checks": [
+    {
+      "agent": "risk_assessor",
+      "action": "read_file",
+      "allowed": true,
+      "veto": false,
+      "reason": "allowed"
+    },
+    {
+      "agent": "escalation_writer",
+      "action": "write_comment",
+      "allowed": true,
+      "veto": false,
+      "reason": "allowed"
+    }
+  ],
+  "classification": [
+    "code_change",
+    "docs"
+  ],
+  "llm_review": null,
+  "summary": "[deterministic stub \u2014 not an LLM] PR 'add prod config with keys' is blocked (risk 100/100). Evidence: secret_found: aws_access_key in added diff at line 1 (+85); secret_found: api_key_assignment in added diff at line 2 (+85); secret_found: database_url_creds in added diff at line 3 (+85); non_trivial_code_change: unverified change in app/config.py (not in trivial allowlist) (+10).",
+  "summary_mode": "LLM: deterministic stub",
+  "escalation_pack": "ESCALATION PACK \u2014 add prod config with keys\nVerdict: BLOCK (risk score 100/100)\n\nWhy this PR was stopped:\n  - secret_found: aws_access_key in added diff at line 1 (+85)\n  - secret_found: api_key_assignment in added diff at line 2 (+85)\n  - secret_found: database_url_creds in added diff at line 3 (+85)\n  - non_trivial_code_change: unverified change in app/config.py (not in trivial allowlist) (+10)\n\nEvidence (reproducible signals):\n  - [secret_found] aws_access_key in added diff at line 1\n  - [secret_found] api_key_assignment in added diff at line 2\n  - [secret_found] database_url_creds in added diff at line 3\n  - [non_trivial_code_change] unverified change in app/config.py (not in trivial allowlist)\n\nWhat Gatekeeper did NOT do:\n  - did not merge, deploy, delete, or force-push anything\n  - did not execute any untrusted PR code\n  - did not auto-fix (stopped by policy / fail-closed allowlist)\n\nNext step for the human reviewer: inspect the flagged lines above, then merge, request changes, or close the PR. This pack is the full record \u2014 nothing else is needed to decide.",
+  "fix_suggestion": "",
+  "patch": "",
+  "patch_validation": {},
+  "test_passed": null,
+  "ci_status": null,
+  "pr_meta": null,
+  "cancelled": false,
+  "duration_ms": 416
+}

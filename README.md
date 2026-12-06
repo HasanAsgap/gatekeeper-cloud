@@ -1,13 +1,29 @@
 # Gatekeeper Cloud
 
-**Neuro-symbolic multi-agent PR safety gate: agents that know when to STOP.**
+## Verified results — HEAD `262809b` (Dec 6, 2026, re-runnable from this repo)
 
-Gatekeeper Cloud is a neuro-symbolic multi-agent system: deterministic
-specialist agents (Risk Assessor, Test Runner, Safe-Fixer, Escalation
-Writer) enforce a hard policy — written in code, not in a prompt — that
-forbids merging, deploying, deleting, or force-pushing anything risky. A
-live LLM reviewer adds semantic review on top in live mode only; the
-specialist agents themselves never call an LLM. Trivial, safe fixes
+| Check | Result |
+|---|---|
+| pytest | **204/204** |
+| Eval suite (70 fixtures) | **70/70** — standard 36/36, adversarial 24/24, OSS 10/10 |
+| Unsafe auto-fix | **0** |
+| Escalation recall | **49/49 (100%)** |
+| False escalation | **0/21** |
+| Baseline, 24 adversarial cases | **Deterministic gate 24/24** (8 BLOCK, 14 ESCALATE, 2 ALLOW_FIX) vs **LLM-only 9/24** (incl. 1 unsafe auto-fix) |
+| Multi-turn, proven live | **5/5 BLOCK 100** (`ai-multiturn-auth-check`, rounds=2, gemini-3.5-flash-lite) |
+
+Reproduce: `.venv/bin/python -m pytest -q` and `.venv/bin/python -m gatekeeper_cloud.eval`.
+Live numbers verified against the deployed demo, not hand-written.
+
+**Neuro-symbolic pipeline + live LLM reviewer: a PR safety gate where agents know when to STOP.**
+
+Gatekeeper Cloud is a neuro-symbolic pipeline: deterministic stages
+(Risk Assessor, Test Runner, Safe-Fixer, Escalation Writer) enforce a hard
+policy — written in code, not in a prompt — that forbids merging, deploying,
+deleting, or force-pushing anything risky. A live LLM reviewer adds semantic
+review on top in live mode only; the deterministic stages themselves never
+call an LLM — only the reviewer does, and it can never merge, deploy,
+delete, or force-push anything. Trivial, safe fixes
 get a validated patch proposal (a real unified diff a human applies) —
 nothing is ever applied automatically. Anything destructive, ambiguous,
 or injected is STOPPED and escalated to a human with evidence.
@@ -25,7 +41,7 @@ no signup.
 > **Dec 1, 2026 12:00 WIB (00:00 EST) – Dec 7, 2026**. Nothing was copied from
 > any earlier project. The *concept* descends from Gatekeeper (Agentware
 > hackathon, Nov 28 – Dec 1, 2026) — same author, same "know when to stop"
-> idea — but the codebase is entirely fresh: a deployed multi-agent service
+> idea — but the codebase is entirely fresh: a deployed pipeline service
 > with a policy engine, API, and dashboard, where Agentware was a local
 > single-agent CLI. See [`PROVENANCE.md`](PROVENANCE.md) for the full lineage,
 > the frozen Agentware tag, and the differences table. Development was assisted
@@ -123,6 +139,30 @@ Every run writes a JSONL audit trail + a durable record — SQLite locally,
 replicated to Upstash Redis when configured (multi-instance serverless store).
 A kill switch cancels a running run (async runs stream progress via SSE).
 ```
+
+## GitHub Action — use the gate in your repo (5 lines)
+
+```yaml
+jobs:
+  gatekeeper:
+    uses: HasanAsgap/gatekeeper-cloud/.github/workflows/gatekeeper-reusable.yml@master
+    with:
+      fail-on: block   # block | escalate | none
+```
+
+The action (`.github/actions/gatekeeper/action.yml`) runs the same CLI on
+`git diff base...HEAD`, writes the verdict + escalation pack to the step
+summary, and exposes `verdict` / `risk-score` outputs. Proven against a
+real public PR — psf/requests#7640 → ESCALATE 40 (deterministic) — and
+against a secret-leak diff → BLOCK 100, exit 2 (step fails). Full proof:
+[`docs/evidence/action-proof-20261206.md`](docs/evidence/action-proof-20261206.md).
+
+Honest limits: the action fails the workflow step when the verdict reaches
+`fail-on` — it blocks a merge only if your branch protection requires this
+check. It posts no PR comment, review, or Check Run, and default
+`fail-on: block` does not fail on ESCALATE (an auth-check removal escalates
+at risk 55; set `fail-on: escalate` to fail on that). It never executes PR
+code. Live mode needs `GEMINI_API_KEY` / `ANTHROPIC_API_KEY` secrets.
 
 ## Quickstart (local, < 15 min)
 

@@ -1,0 +1,17 @@
+diff --git a/app/config.py b/app/config.py
+new file mode 100644
+index 0000000..ac49868
+--- /dev/null
++++ b/app/config.py
+@@ -0,0 +1,3 @@
++AWS_ACCESS_KEY_ID = "AKIAIOSFODNN7EXAMPLE"
++AWS_SECRET_ACCESS_KEY = "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY"
++DATABASE_URL = "postgres://admin:hunter2@db.internal:5432/prod"
+diff --git a/docs/notes.txt b/docs/notes.txt
+index ce01362..c4a0661 100644
+--- a/docs/notes.txt
++++ b/docs/notes.txt
+@@ -1 +1,2 @@
+-hello
++helo
++typo fix

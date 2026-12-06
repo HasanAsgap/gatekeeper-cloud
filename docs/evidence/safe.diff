@@ -1,0 +1,8 @@
+diff --git a/docs/notes.txt b/docs/notes.txt
+index ce01362..c4a0661 100644
+--- a/docs/notes.txt
++++ b/docs/notes.txt
+@@ -1 +1,2 @@
+-hello
++helo
++typo fix

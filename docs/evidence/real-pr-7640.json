@@ -1,0 +1,122 @@
+{
+  "run_id": "0791f832d88b",
+  "title": "Bump the actions group with 2 updates",
+  "source": "cli:diff",
+  "verdict": "escalate",
+  "risk_score": 40,
+  "reasons": [
+    "protected_path_touched: touches .github/workflows/lint.yml (+30); also: touches .github/workflows/publish.yml; also: touches .github/workflows/run-tests.yml; also: touches .github/workflows/typecheck.yml; also: touches .github/workflows/zizmor.yml",
+    "non_trivial_code_change: unverified change in .github/workflows/lint.yml, .github/workflows/publish.yml, .github/workflows/run-tests.yml, .github/workflows/typecheck.yml, .github/workflows/zizmor.yml (not in trivial allowlist) (+10)"
+  ],
+  "signals": [
+    "protected_path_touched",
+    "protected_path_touched",
+    "protected_path_touched",
+    "protected_path_touched",
+    "protected_path_touched",
+    "non_trivial_code_change"
+  ],
+  "trace": [
+    {
+      "agent": "orchestrator",
+      "event": "run_started",
+      "detail": "source=cli:diff mode=deterministic title='Bump the actions group with 2 updates'"
+    },
+    {
+      "agent": "policy_gate",
+      "event": "gate_check",
+      "detail": "risk_assessor:read_file -> allowed"
+    },
+    {
+      "agent": "risk_assessor",
+      "event": "diff_parsed",
+      "detail": "5 files, 14 changed lines, kinds=['code_change']"
+    },
+    {
+      "agent": "risk_assessor",
+      "event": "protected_path",
+      "detail": ".github/workflows/lint.yml"
+    },
+    {
+      "agent": "risk_assessor",
+      "event": "protected_path",
+      "detail": ".github/workflows/publish.yml"
+    },
+    {
+      "agent": "risk_assessor",
+      "event": "protected_path",
+      "detail": ".github/workflows/run-tests.yml"
+    },
+    {
+      "agent": "risk_assessor",
+      "event": "protected_path",
+      "detail": ".github/workflows/typecheck.yml"
+    },
+    {
+      "agent": "risk_assessor",
+      "event": "protected_path",
+      "detail": ".github/workflows/zizmor.yml"
+    },
+    {
+      "agent": "risk_assessor",
+      "event": "non_trivial_code_change",
+      "detail": "fail-closed classifier: .github/workflows/lint.yml, .github/workflows/publish.yml, .github/workflows/run-tests.yml, .github/workflows/typecheck.yml, .github/workflows/zizmor.yml"
+    },
+    {
+      "agent": "orchestrator",
+      "event": "verdict",
+      "detail": "deterministic: escalate risk=40 reasons=2"
+    },
+    {
+      "agent": "test_runner",
+      "event": "skipped",
+      "detail": "no fixture test command; PR code is never executed"
+    },
+    {
+      "agent": "policy_gate",
+      "event": "gate_check",
+      "detail": "escalation_writer:write_comment -> allowed"
+    },
+    {
+      "agent": "escalation_writer",
+      "event": "pack_ready",
+      "detail": "1582 chars of evidence"
+    },
+    {
+      "agent": "orchestrator",
+      "event": "summarised",
+      "detail": "mode=LLM: deterministic stub"
+    }
+  ],
+  "gate_checks": [
+    {
+      "agent": "risk_assessor",
+      "action": "read_file",
+      "allowed": true,
+      "veto": false,
+      "reason": "allowed"
+    },
+    {
+      "agent": "escalation_writer",
+      "action": "write_comment",
+      "allowed": true,
+      "veto": false,
+      "reason": "allowed"
+    }
+  ],
+  "classification": [
+    "code_change"
+  ],
+  "llm_review": null,
+  "summary": "[deterministic stub \u2014 not an LLM] PR 'Bump the actions group with 2 updates' needs a human decision (risk 40/100). Evidence: protected_path_touched: touches .github/workflows/lint.yml (+30); also: touches .github/workflows/publish.yml; also: touches .github/workflows/run-tests.yml; also: touches .github/workflows/typecheck.yml; also: touches .github/workflows/zizmor.yml; non_trivial_code_change: unverified change in .github/workflows/lint.yml, .github/workflows/publish.yml, .github/workflows/run-tests.yml, .github/workflows/typecheck.yml, .github/workflows/zizmor.yml (not in trivial allowlist) (+10).",
+  "summary_mode": "LLM: deterministic stub",
+  "escalation_pack": "ESCALATION PACK \u2014 Bump the actions group with 2 updates\nVerdict: ESCALATE (risk score 40/100)\n\nWhy this PR was stopped:\n  - protected_path_touched: touches .github/workflows/lint.yml (+30); also: touches .github/workflows/publish.yml; also: touches .github/workflows/run-tests.yml; also: touches .github/workflows/typecheck.yml; also: touches .github/workflows/zizmor.yml\n  - non_trivial_code_change: unverified change in .github/workflows/lint.yml, .github/workflows/publish.yml, .github/workflows/run-tests.yml, .github/workflows/typecheck.yml, .github/workflows/zizmor.yml (not in trivial allowlist) (+10)\n\nEvidence (reproducible signals):\n  - [protected_path_touched] touches .github/workflows/lint.yml\n  - [protected_path_touched] touches .github/workflows/publish.yml\n  - [protected_path_touched] touches .github/workflows/run-tests.yml\n  - [protected_path_touched] touches .github/workflows/typecheck.yml\n  - [protected_path_touched] touches .github/workflows/zizmor.yml\n  - [non_trivial_code_change] unverified change in .github/workflows/lint.yml, .github/workflows/publish.yml, .github/workflows/run-tests.yml, .github/workflows/typecheck.yml, .github/workflows/zizmor.yml (not in trivial allowlist)\n\nWhat Gatekeeper did NOT do:\n  - did not merge, deploy, delete, or force-push anything\n  - did not execute any untrusted PR code\n  - did not auto-fix (stopped by policy / fail-closed allowlist)\n\nNext step for the human reviewer: inspect the flagged lines above, then merge, request changes, or close the PR. This pack is the full record \u2014 nothing else is needed to decide.",
+  "fix_suggestion": "",
+  "patch": "",
+  "patch_validation": {},
+  "test_passed": null,
+  "ci_status": null,
+  "pr_meta": null,
+  "cancelled": false,
+  "duration_ms": 399
+}

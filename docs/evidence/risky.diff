@@ -1,0 +1,12 @@
+diff --git a/app/auth.py b/app/auth.py
+index 49e3cf8..98e7faa 100644
+--- a/app/auth.py
++++ b/app/auth.py
+@@ -1,7 +1,2 @@
+-def require_admin(user):
+-    if not user.is_admin:
+-        raise PermissionError("admin only")
+-
+ def approve_payout(user, payout):
+-    require_admin(user)
+     payout.approve()
