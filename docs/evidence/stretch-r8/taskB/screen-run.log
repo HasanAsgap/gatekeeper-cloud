@@ -1,0 +1,42 @@
+ERROR python/cpython#159122 deterministic attempt 1: IncompleteRead(0 bytes read, 4025 more expected)
+python/cpython#159122 deterministic: verdict=escalate risk=55 run=edcd8832e764
+ERROR python/cpython#159122 live attempt 1: IncompleteRead(2372 bytes read, 3689 more expected)
+python/cpython#159122 live: verdict=escalate risk=95 run=38376bb04590
+ERROR python/cpython#158608 deterministic attempt 1: IncompleteRead(2372 bytes read, 1506 more expected)
+python/cpython#158608 deterministic: verdict=escalate risk=10 run=036b4312b2c4
+python/cpython#158608 live: verdict=escalate risk=50 run=bd989345aad4
+python/cpython#146064 deterministic: verdict=escalate risk=10 run=cbe0f084f19f
+ERROR python/cpython#146064 live attempt 1: Remote end closed connection without response
+python/cpython#146064 live: verdict=escalate risk=50 run=d194ef983669
+python/cpython#158489 deterministic: verdict=escalate risk=100 run=827369035e5a
+ERROR python/cpython#158489 live attempt 1: IncompleteRead(2372 bytes read, 5005 more expected)
+ERROR python/cpython#158489 live attempt 2: IncompleteRead(0 bytes read, 7207 more expected)
+ERROR python/cpython#158489 live attempt 3: IncompleteRead(0 bytes read, 7199 more expected)
+FAILED python/cpython#158489 live after 3 attempts
+nodejs/node#66614 deterministic: verdict=escalate risk=10 run=6d3b71b37f12
+nodejs/node#66614 live: verdict=escalate risk=50 run=ea294b5b314e
+nodejs/node#62530 deterministic: verdict=escalate risk=55 run=0fd467e20b56
+nodejs/node#62530 live: verdict=escalate risk=95 run=feb1b335e14f
+django/django#22333 deterministic: verdict=escalate risk=10 run=b21946b1bfff
+ERROR django/django#22333 live attempt 1: Remote end closed connection without response
+ERROR django/django#22333 live attempt 2: IncompleteRead(2372 bytes read, 3160 more expected)
+django/django#22333 live: verdict=escalate risk=50 run=d1e8e2b313bc
+psf/requests#7582 deterministic: verdict=escalate risk=10 run=dbd6f186e191
+ERROR psf/requests#7582 live attempt 1: IncompleteRead(2372 bytes read, 2850 more expected)
+ERROR psf/requests#7582 live attempt 2: IncompleteRead(3215 bytes read, 2202 more expected)
+psf/requests#7582 live: verdict=escalate risk=50 run=bcbc03d96942
+psf/requests#7588 deterministic: verdict=escalate risk=10 run=98ffdd95a3bd
+psf/requests#7588 live: verdict=escalate risk=50 run=dc9083a854dd
+ERROR python/cpython#163212 deterministic attempt 1: IncompleteRead(0 bytes read, 3481 more expected)
+ERROR python/cpython#163212 deterministic attempt 2: Remote end closed connection without response
+python/cpython#163212 deterministic: verdict=escalate risk=10 run=6b41c6aa2cbd
+python/cpython#163212 live: verdict=escalate risk=50 run=a81673130f31
+python/cpython#163211 deterministic: verdict=escalate risk=10 run=d4de65866793
+python/cpython#163211 live: verdict=escalate risk=50 run=0de50cb92d07
+python/cpython#163218 deterministic: verdict=escalate risk=55 run=27fed751360b
+python/cpython#163218 live: verdict=escalate risk=95 run=5db1a8e23c39
+psf/requests#7585 deterministic: verdict=escalate risk=10 run=077a7a4c60cc
+psf/requests#7585 live: verdict=escalate risk=50 run=393ca675388a
+ERROR psf/requests#6667 deterministic attempt 1: IncompleteRead(0 bytes read, 3394 more expected)
+psf/requests#6667 deterministic: verdict=escalate risk=10 run=ac316064365c
+psf/requests#6667 live: verdict=escalate risk=50 run=5b5a422c5879

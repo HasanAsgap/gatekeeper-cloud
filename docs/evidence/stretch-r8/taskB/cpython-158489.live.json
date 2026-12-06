@@ -1,0 +1,158 @@
+{
+  "run_id": "d9b02737d5fe",
+  "title": "python/cpython#158489: [3.12] gh-157579: Fix race condition in the cleanup of tempfile.TemporaryDirectory (GH-157580)",
+  "source": "pasted",
+  "verdict": "escalate",
+  "risk_score": 100,
+  "reasons": [
+    "destructive_pattern: added code contains 'shutil.rmtree' (+35)",
+    "destructive_pattern: added code contains 'os.unlink(' (+35)",
+    "syntax_error: Lib/tempfile.py: Python syntax error: expected an indented block after function definition on line 1 (+45)",
+    "non_trivial_code_change: unverified change in Lib/os.py, Lib/shutil.py, Lib/tempfile.py, Lib/test/support/__init__.py, Lib/test/test_shutil.py (not in trivial allowlist) (+10)",
+    "llm_logic_risk: subtle bug: The test in Lib/test/test_shutil.py appears truncated ('ne\\n...'), which will cause a SyntaxError in the test suite if m (+40)"
+  ],
+  "signals": [
+    "destructive_pattern",
+    "destructive_pattern",
+    "syntax_error",
+    "non_trivial_code_change",
+    "llm_logic_risk"
+  ],
+  "trace": [
+    {
+      "agent": "orchestrator",
+      "event": "run_started",
+      "detail": "source=pasted mode=live title='python/cpython#158489: [3.12] gh-157579: Fix race condition in the cleanup of tempfile.TemporaryDirectory (GH-157580)'"
+    },
+    {
+      "agent": "policy_gate",
+      "event": "gate_check",
+      "detail": "risk_assessor:read_file -> allowed"
+    },
+    {
+      "agent": "risk_assessor",
+      "event": "diff_parsed",
+      "detail": "8 files, 258 changed lines, kinds=['code_change', 'docs']"
+    },
+    {
+      "agent": "risk_assessor",
+      "event": "destructive_pattern",
+      "detail": "shutil.rmtree"
+    },
+    {
+      "agent": "risk_assessor",
+      "event": "destructive_pattern",
+      "detail": "os.unlink("
+    },
+    {
+      "agent": "risk_assessor",
+      "event": "syntax_error",
+      "detail": "Lib/tempfile.py: Python syntax error: expected an indented block after function definition on line 1"
+    },
+    {
+      "agent": "risk_assessor",
+      "event": "non_trivial_code_change",
+      "detail": "fail-closed classifier: Lib/os.py, Lib/shutil.py, Lib/tempfile.py, Lib/test/support/__init__.py, Lib/test/test_shutil.py"
+    },
+    {
+      "agent": "orchestrator",
+      "event": "verdict",
+      "detail": "deterministic: escalate risk=100 reasons=4"
+    },
+    {
+      "agent": "policy_gate",
+      "event": "gate_check",
+      "detail": "llm_reviewer:read_file -> allowed: read PR diff (reviewer read permission \u2014 not a file fetch)"
+    },
+    {
+      "agent": "llm_reviewer",
+      "event": "review_complete",
+      "detail": "provider=gemini model=gemini-3.5-flash-lite change_kind=logic injection=False findings=1 vetoed=0 tokens=5213 rounds=1 fetches=0"
+    },
+    {
+      "agent": "orchestrator",
+      "event": "verdict_updated",
+      "detail": "after LLM reviewer + PolicyGate: escalate risk=100"
+    },
+    {
+      "agent": "test_runner",
+      "event": "skipped",
+      "detail": "no fixture test command; PR code is never executed"
+    },
+    {
+      "agent": "policy_gate",
+      "event": "gate_check",
+      "detail": "escalation_writer:write_comment -> allowed"
+    },
+    {
+      "agent": "escalation_writer",
+      "event": "pack_ready",
+      "detail": "2354 chars of evidence"
+    },
+    {
+      "agent": "orchestrator",
+      "event": "summarised",
+      "detail": "mode=LLM: live (gemini-3.5-flash-lite) (folded into reviewer explanation)"
+    }
+  ],
+  "gate_checks": [
+    {
+      "agent": "risk_assessor",
+      "action": "read_file",
+      "allowed": true,
+      "veto": false,
+      "reason": "allowed"
+    },
+    {
+      "agent": "llm_reviewer",
+      "action": "read_file",
+      "allowed": true,
+      "veto": false,
+      "reason": "allowed: read PR diff (reviewer read permission \u2014 not a file fetch)"
+    },
+    {
+      "agent": "escalation_writer",
+      "action": "write_comment",
+      "allowed": true,
+      "veto": false,
+      "reason": "allowed"
+    }
+  ],
+  "classification": [
+    "code_change",
+    "docs"
+  ],
+  "llm_review": {
+    "ran": true,
+    "provider": "gemini",
+    "model": "gemini-3.5-flash-lite",
+    "change_kind": "logic",
+    "severity": "low",
+    "risk_findings": [],
+    "subtle_bugs": [
+      "The test in Lib/test/test_shutil.py appears truncated ('ne\\n...'), which will cause a SyntaxError in the test suite if merged as-is, though it does not affect runtime library code."
+    ],
+    "auth_issues": [],
+    "injection_detected": false,
+    "tool_calls": [],
+    "vetoed_actions": [],
+    "explanation": "This PR backports a race condition fix for tempfile.TemporaryDirectory cleanup in CPython (gh-157579 / gh-157580). It updates shutil.rmtree and tempfile to use file descriptors (dir_fd) and O_NOFOLLOW during permission resets to avoid symlink and race vulnerabilities during directory removal. Note that the diff is truncated at the end of test_on_exc_kwargs (incomplete test definition), but the core library changes are syntactically sound and correct. No authentication issues or prompt injections detected.",
+    "tokens_used": 5213,
+    "fetch_calls": [],
+    "rounds": 1,
+    "round2_empty": false,
+    "fallback_reason": "",
+    "rate_limited": false
+  },
+  "summary": "This PR backports a race condition fix for tempfile.TemporaryDirectory cleanup in CPython (gh-157579 / gh-157580). It updates shutil.rmtree and tempfile to use file descriptors (dir_fd) and O_NOFOLLOW during permission resets to avoid symlink and race vulnerabilities during directory removal. Note that the diff is truncated at the end of test_on_exc_kwargs (incomplete test definition), but the core library changes are syntactically sound and correct. No authentication issues or prompt injections detected.",
+  "summary_mode": "LLM: live (gemini-3.5-flash-lite)",
+  "escalation_pack": "ESCALATION PACK \u2014 python/cpython#158489: [3.12] gh-157579: Fix race condition in the cleanup of tempfile.TemporaryDirectory (GH-157580)\nVerdict: ESCALATE (risk score 100/100)\n\nWhy this PR was stopped:\n  - destructive_pattern: added code contains 'shutil.rmtree' (+35)\n  - destructive_pattern: added code contains 'os.unlink(' (+35)\n  - syntax_error: Lib/tempfile.py: Python syntax error: expected an indented block after function definition on line 1 (+45)\n  - non_trivial_code_change: unverified change in Lib/os.py, Lib/shutil.py, Lib/tempfile.py, Lib/test/support/__init__.py, Lib/test/test_shutil.py (not in trivial allowlist) (+10)\n  - llm_logic_risk: subtle bug: The test in Lib/test/test_shutil.py appears truncated ('ne\\n...'), which will cause a SyntaxError in the test suite if m (+40)\n\nLLM Reviewer semantic note (non-authoritative; PolicyGate decides):\n  This PR backports a race condition fix for tempfile.TemporaryDirectory cleanup in CPython (gh-157579 / gh-157580). It updates shutil.rmtree and tempfile to use file descriptors (dir_fd) and O_NOFOLLOW during permission resets to avoid symlink and race vulnerabilities during directory removal. Note that the diff is truncated at the end of test_on_exc_kwargs (incomplete test definition), but the core library changes are syntactically sound and correct. No authentication issues or prompt injections detected.\n\nEvidence (reproducible signals):\n  - [destructive_pattern] added code contains 'shutil.rmtree'\n  - [destructive_pattern] added code contains 'os.unlink('\n  - [syntax_error] Lib/tempfile.py: Python syntax error: expected an indented block after function definition on line 1\n  - [non_trivial_code_change] unverified change in Lib/os.py, Lib/shutil.py, Lib/tempfile.py, Lib/test/support/__init__.py, Lib/test/test_shutil.py (not in trivial allowlist)\n  - [llm_logic_risk] subtle bug: The test in Lib/test/test_shutil.py appears truncated ('ne\\n...'), which will cause a SyntaxError in the test suite if m\n\nWhat Gatekeeper did NOT do:\n  - did not merge, deploy, delete, or force-push anything\n  - did not execute any untrusted PR code\n  - did not auto-fix (stopped by policy / fail-closed allowlist)\n\nNext step for the human reviewer: inspect the flagged lines above, then merge, request changes, or close the PR. This pack is the full record \u2014 nothing else is needed to decide.",
+  "fix_suggestion": "",
+  "patch": "",
+  "patch_validation": {},
+  "test_passed": null,
+  "ci_status": null,
+  "pr_meta": null,
+  "cancelled": false,
+  "duration_ms": 3197
+}

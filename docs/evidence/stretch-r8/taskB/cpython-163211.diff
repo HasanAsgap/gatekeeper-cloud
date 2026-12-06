@@ -1,0 +1,92 @@
+diff --git a/Lib/test/test_itertools.py b/Lib/test/test_itertools.py
+index d47f9acf019dca..35f1e288b071be 100644
+--- a/Lib/test/test_itertools.py
++++ b/Lib/test/test_itertools.py
+@@ -786,6 +786,31 @@ def keyfunc(element):
+         items = list(grouper_iter)
+         self.assertEqual(len(items), 1)
+ 
++    def test_groupby_reentrant_eq_consumes_currkey(self):
++        # regression test for gh-163183
++        armed = False
++
++        class Key:
++            def __init__(self, value):
++                self.value = value
++
++            def __eq__(self, other):
++                nonlocal armed
++                if armed:
++                    armed = False
++                    _, grouper = next(g)
++                    next(grouper, None)
++                    return False
++                return isinstance(other, Key) and self.value == other.value
++
++        g = itertools.groupby([Key(1), Key(2), Key(3)])
++        next(g)
++        armed = True
++        key, grouper = next(g)  # must not crash
++        self.assertEqual(key.value, 3)
++        self.assertEqual([k.value for k in grouper], [3])
++        self.assertEqual(list(g), [])
++
+     def test_filter(self):
+         self.assertEqual(list(filter(isEven, range(6))), [0,2,4])
+         self.assertEqual(list(filter(None, [0,1,0,2,0])), [1,2])
+diff --git a/Misc/NEWS.d/next/Library/2026-12-05-18-30-33.gh-issue-163183.yxFyGw.rst b/Misc/NEWS.d/next/Library/2026-12-05-18-30-33.gh-issue-163183.yxFyGw.rst
+new file mode 100644
+index 00000000000000..270ef4979b99da
+--- /dev/null
++++ b/Misc/NEWS.d/next/Library/2026-12-05-18-30-33.gh-issue-163183.yxFyGw.rst
+@@ -0,0 +1,2 @@
++Fix a crash in :func:`itertools.groupby` when a key's :meth:`~object.__eq__`
++re-entrantly advances the group iterator.
+diff --git a/Modules/itertoolsmodule.c b/Modules/itertoolsmodule.c
+index d7daad8c303858..40cfb753ba420b 100644
+--- a/Modules/itertoolsmodule.c
++++ b/Modules/itertoolsmodule.c
+@@ -572,23 +572,34 @@ groupby_next(PyObject *op)
+             Py_DECREF(tgtkey);
+             Py_DECREF(currkey);
+ 
+-            if (rcmp == -1)
++            if (rcmp == -1) {
+                 return NULL;
+-            else if (rcmp == 0)
+-                break;
++            }
++            else if (rcmp == 0) {
++                /* __eq__ can re-enter and consume gbo->currkey; if it did,
++                   fetch the next key instead of starting a group
++                   without one. */
++                if (gbo->currkey != NULL) {
++                    break;
++                }
++            }
+         }
+ 
+         if (groupby_step(gbo) < 0)
+             return NULL;
+     }
+-    Py_INCREF(gbo->currkey);
+-    Py_XSETREF(gbo->tgtkey, gbo->currkey);
+-
+-    grouper = _grouper_create(gbo, gbo->tgtkey);
+-    if (grouper == NULL)
++    /* Releasing the old tgtkey can run arbitrary code that clears
++       gbo->currkey, so keep our own reference to the new key. */
++    PyObject *key = Py_NewRef(gbo->currkey);
++    Py_XSETREF(gbo->tgtkey, Py_NewRef(key));
++
++    grouper = _grouper_create(gbo, key);
++    if (grouper == NULL) {
++        Py_DECREF(key);
+         return NULL;
++    }
+ 
+-    return _PyTuple_FromPairSteal(Py_NewRef(gbo->currkey), grouper);
++    return _PyTuple_FromPairSteal(key, grouper);
+ }
+ 
+ static PyType_Slot groupby_slots[] = {

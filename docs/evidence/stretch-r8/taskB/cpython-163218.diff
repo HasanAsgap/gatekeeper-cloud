@@ -1,0 +1,56 @@
+diff --git a/Lib/test/test_zoneinfo/test_zoneinfo.py b/Lib/test/test_zoneinfo/test_zoneinfo.py
+index 6656d7c1dc2cd6..57cee4df8dd1e3 100644
+--- a/Lib/test/test_zoneinfo/test_zoneinfo.py
++++ b/Lib/test/test_zoneinfo/test_zoneinfo.py
+@@ -1730,6 +1730,25 @@ def test_clear_cache_non_string_keys(self):
+ 
+         self.assertIs(la0, la1)
+ 
++    def test_clear_cache_reentrant_key_del(self):
++        # gh-163188: a key whose __del__ calls clear_cache() must not
++        # make clear_cache() use or free cache entries twice.
++        klass = self.klass
++        calls = []
++
++        class EvilKey(str):
++            def __del__(self):
++                calls.append(str(self))
++                klass.clear_cache()
++
++        for name in ("America/Los_Angeles", "Europe/Dublin", "Asia/Tokyo"):
++            klass(EvilKey(name))
++        klass.clear_cache()
++        self.assertEqual(len(calls), 3)
++
++        la = klass("America/Los_Angeles")
++        self.assertIs(klass("America/Los_Angeles"), la)
++
+     def test_weak_cache_descriptor_use_after_free(self):
+         class BombDescriptor:
+             def __get__(self, obj, owner):
+diff --git a/Misc/NEWS.d/next/Library/2026-12-05-21-10-42.gh-issue-163188.Zk4qWp.rst b/Misc/NEWS.d/next/Library/2026-12-05-21-10-42.gh-issue-163188.Zk4qWp.rst
+new file mode 100644
+index 00000000000000..3f408171326675
+--- /dev/null
++++ b/Misc/NEWS.d/next/Library/2026-12-05-21-10-42.gh-issue-163188.Zk4qWp.rst
+@@ -0,0 +1,2 @@
++Fix a use-after-free and double-free in :meth:`zoneinfo.ZoneInfo.clear_cache`
++when the ``__del__`` method of a cache key calls ``clear_cache()`` again.
+diff --git a/Modules/_zoneinfo.c b/Modules/_zoneinfo.c
+index d17b3df4dfbbb1..4a4bc2a6bbea23 100644
+--- a/Modules/_zoneinfo.c
++++ b/Modules/_zoneinfo.c
+@@ -2584,8 +2584,12 @@ clear_strong_cache(zoneinfo_state *state, const PyTypeObject *const type)
+         return;
+     }
+ 
+-    strong_cache_free(state->ZONEINFO_STRONG_CACHE);
++    /* Detach the cache before freeing it: releasing a node's key or zone
++       can run arbitrary code (e.g. a str subclass's __del__) that re-enters
++       clear_cache(). */
++    StrongCacheNode *cache = state->ZONEINFO_STRONG_CACHE;
+     state->ZONEINFO_STRONG_CACHE = NULL;
++    strong_cache_free(cache);
+ }
+ 
+ static PyObject *

@@ -1,0 +1,80 @@
+diff --git a/Lib/test/test_functools.py b/Lib/test/test_functools.py
+index 7727cba4f55f4f..6ad5fd9d943b00 100644
+--- a/Lib/test/test_functools.py
++++ b/Lib/test/test_functools.py
+@@ -5,6 +5,7 @@
+ import collections.abc
+ import copy
+ from itertools import permutations
++import operator
+ import pickle
+ from random import choice
+ import re
+@@ -1237,6 +1238,25 @@ def cmp1(x, y):
+         with self.assertRaises(ZeroDivisionError):
+             key(3) > key(1)
+ 
++    def test_cmp_replaces_obj(self):
++        # regression test for gh-163185
++        k2 = None
++
++        class Left:
++            def __lt__(self, other):
++                k2.obj = None
++                del other
++                return NotImplemented
++
++        class Right:
++            def __gt__(self, other):
++                return True
++
++        key = self.cmp_to_key(operator.lt)
++        k1 = key(Left())
++        k2 = key(Right())
++        self.assertIs(k1 < k2, False)  # must not crash
++
+     def test_obj_field(self):
+         def cmp1(x, y):
+             return (x > y) - (x < y)
+diff --git a/Misc/NEWS.d/next/Library/2026-12-05-19-38-53.gh-issue-163185.JcJxQw.rst b/Misc/NEWS.d/next/Library/2026-12-05-19-38-53.gh-issue-163185.JcJxQw.rst
+new file mode 100644
+index 00000000000000..0c359735b363ce
+--- /dev/null
++++ b/Misc/NEWS.d/next/Library/2026-12-05-19-38-53.gh-issue-163185.JcJxQw.rst
+@@ -0,0 +1,2 @@
++Fix a use-after-free in :func:`functools.cmp_to_key` when the comparison
++function replaces the ``obj`` attribute of a key.
+diff --git a/Modules/_functoolsmodule.c b/Modules/_functoolsmodule.c
+index 7c02d8d7b3ee8a..17bd1cb2403c14 100644
+--- a/Modules/_functoolsmodule.c
++++ b/Modules/_functoolsmodule.c
+@@ -944,9 +944,18 @@ keyobject_richcompare(PyObject *self, PyObject *other, int op)
+ 
+     PyObject *compare = lhs->cmp;
+     assert(compare != NULL);
+-    PyObject *x = lhs->object;
+-    PyObject *y = rhs->object;
++    /* Hold strong references: the comparison can replace the obj
++     * attribute of either key and free the wrapped object while it is
++     * still in use.
++     */
++    PyObject *x, *y;
++    Py_BEGIN_CRITICAL_SECTION2(self, other);
++    x = Py_XNewRef(lhs->object);
++    y = Py_XNewRef(rhs->object);
++    Py_END_CRITICAL_SECTION2();
+     if (!x || !y){
++        Py_XDECREF(x);
++        Py_XDECREF(y);
+         PyErr_Format(PyExc_AttributeError, "object");
+         return NULL;
+     }
+@@ -956,6 +965,8 @@ keyobject_richcompare(PyObject *self, PyObject *other, int op)
+      */
+     PyObject* args[2] = {x, y};
+     PyObject *res = PyObject_Vectorcall(compare, args, 2, NULL);
++    Py_DECREF(x);
++    Py_DECREF(y);
+     if (res == NULL) {
+         return NULL;
+     }

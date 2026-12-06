@@ -1,0 +1,56 @@
+diff --git a/src/requests/sessions.py b/src/requests/sessions.py
+index d11355be66..3d3cd33c86 100644
+--- a/src/requests/sessions.py
++++ b/src/requests/sessions.py
+@@ -26,6 +26,7 @@
+     cookiejar_from_dict,
+     extract_cookies_to_jar,
+     merge_cookies,
++    remove_cookie_by_name,
+ )
+ from .exceptions import (
+     ChunkedEncodingError,
+@@ -522,6 +523,11 @@ def prepare_request(self, request: Request) -> PreparedRequest:
+         method = cast(str, request.method)
+ 
+         cookies = request.cookies or {}
++        cookies_to_remove = []
++        if isinstance(cookies, Mapping):
++            cookies_to_remove = [
++                name for name, value in cookies.items() if value is None
++            ]
+ 
+         # Bootstrap CookieJar.
+         if not isinstance(cookies, cookielib.CookieJar):
+@@ -531,6 +537,8 @@ def prepare_request(self, request: Request) -> PreparedRequest:
+         merged_cookies = merge_cookies(
+             merge_cookies(RequestsCookieJar(), self.cookies), cookies
+         )
++        for cookie_name in cookies_to_remove:
++            remove_cookie_by_name(merged_cookies, cookie_name)
+ 
+         # Set environment's basic authentication if not explicitly set.
+         auth = request.auth
+diff --git a/tests/test_requests.py b/tests/test_requests.py
+index 8bcb81d8b1..62b2040325 100644
+--- a/tests/test_requests.py
++++ b/tests/test_requests.py
+@@ -422,6 +422,18 @@ def test_request_cookie_overrides_session_cookie(self, httpbin):
+         # Session cookie should not be modified
+         assert s.cookies["foo"] == "bar"
+ 
++    def test_request_cookie_none_removes_session_cookie(self):
++        s = requests.session()
++        s.cookies["foo"] = "bar"
++
++        req = requests.Request(
++            "GET", "http://example.com", cookies={"foo": None, "baz": "qux"}
++        )
++        prep = s.prepare_request(req)
++
++        assert prep.headers["Cookie"] == "baz=qux"
++        assert s.cookies["foo"] == "bar"
++
+     def test_request_cookies_not_persisted(self, httpbin):
+         s = requests.session()
+         s.get(httpbin("cookies"), cookies={"foo": "baz"})

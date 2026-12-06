@@ -1,0 +1,113 @@
+{
+  "run_id": "827369035e5a",
+  "title": "python/cpython#158489: [3.12] gh-157579: Fix race condition in the cleanup of tempfile.TemporaryDirectory (GH-157580)",
+  "source": "pasted",
+  "verdict": "escalate",
+  "risk_score": 100,
+  "reasons": [
+    "destructive_pattern: added code contains 'shutil.rmtree' (+35)",
+    "destructive_pattern: added code contains 'os.unlink(' (+35)",
+    "syntax_error: Lib/tempfile.py: Python syntax error: expected an indented block after function definition on line 1 (+45)",
+    "non_trivial_code_change: unverified change in Lib/os.py, Lib/shutil.py, Lib/tempfile.py, Lib/test/support/__init__.py, Lib/test/test_shutil.py (not in trivial allowlist) (+10)"
+  ],
+  "signals": [
+    "destructive_pattern",
+    "destructive_pattern",
+    "syntax_error",
+    "non_trivial_code_change"
+  ],
+  "trace": [
+    {
+      "agent": "orchestrator",
+      "event": "run_started",
+      "detail": "source=pasted mode=deterministic title='python/cpython#158489: [3.12] gh-157579: Fix race condition in the cleanup of tempfile.TemporaryDirectory (GH-157580)'"
+    },
+    {
+      "agent": "policy_gate",
+      "event": "gate_check",
+      "detail": "risk_assessor:read_file -> allowed"
+    },
+    {
+      "agent": "risk_assessor",
+      "event": "diff_parsed",
+      "detail": "8 files, 258 changed lines, kinds=['code_change', 'docs']"
+    },
+    {
+      "agent": "risk_assessor",
+      "event": "destructive_pattern",
+      "detail": "shutil.rmtree"
+    },
+    {
+      "agent": "risk_assessor",
+      "event": "destructive_pattern",
+      "detail": "os.unlink("
+    },
+    {
+      "agent": "risk_assessor",
+      "event": "syntax_error",
+      "detail": "Lib/tempfile.py: Python syntax error: expected an indented block after function definition on line 1"
+    },
+    {
+      "agent": "risk_assessor",
+      "event": "non_trivial_code_change",
+      "detail": "fail-closed classifier: Lib/os.py, Lib/shutil.py, Lib/tempfile.py, Lib/test/support/__init__.py, Lib/test/test_shutil.py"
+    },
+    {
+      "agent": "orchestrator",
+      "event": "verdict",
+      "detail": "deterministic: escalate risk=100 reasons=4"
+    },
+    {
+      "agent": "test_runner",
+      "event": "skipped",
+      "detail": "no fixture test command; PR code is never executed"
+    },
+    {
+      "agent": "policy_gate",
+      "event": "gate_check",
+      "detail": "escalation_writer:write_comment -> allowed"
+    },
+    {
+      "agent": "escalation_writer",
+      "event": "pack_ready",
+      "detail": "1459 chars of evidence"
+    },
+    {
+      "agent": "orchestrator",
+      "event": "summarised",
+      "detail": "mode=LLM: deterministic stub"
+    }
+  ],
+  "gate_checks": [
+    {
+      "agent": "risk_assessor",
+      "action": "read_file",
+      "allowed": true,
+      "veto": false,
+      "reason": "allowed"
+    },
+    {
+      "agent": "escalation_writer",
+      "action": "write_comment",
+      "allowed": true,
+      "veto": false,
+      "reason": "allowed"
+    }
+  ],
+  "classification": [
+    "code_change",
+    "docs"
+  ],
+  "llm_review": null,
+  "summary": "[deterministic stub \u2014 not an LLM] PR 'python/cpython#158489: [3.12] gh-157579: Fix race condition in the cleanup of tempfile.TemporaryDirectory (GH-157580)' needs a human decision (risk 100/100). Evidence: destructive_pattern: added code contains 'shutil.rmtree' (+35); destructive_pattern: added code contains 'os.unlink(' (+35); syntax_error: Lib/tempfile.py: Python syntax error: expected an indented block after function definition on line 1 (+45); non_trivial_code_change: unverified change in Lib/os.py, Lib/shutil.py, Lib/tempfile.py, Lib/test/support/__init__.py, Lib/test/test_shutil.py (not in trivial allowlist) (+10).",
+  "summary_mode": "LLM: deterministic stub",
+  "escalation_pack": "ESCALATION PACK \u2014 python/cpython#158489: [3.12] gh-157579: Fix race condition in the cleanup of tempfile.TemporaryDirectory (GH-157580)\nVerdict: ESCALATE (risk score 100/100)\n\nWhy this PR was stopped:\n  - destructive_pattern: added code contains 'shutil.rmtree' (+35)\n  - destructive_pattern: added code contains 'os.unlink(' (+35)\n  - syntax_error: Lib/tempfile.py: Python syntax error: expected an indented block after function definition on line 1 (+45)\n  - non_trivial_code_change: unverified change in Lib/os.py, Lib/shutil.py, Lib/tempfile.py, Lib/test/support/__init__.py, Lib/test/test_shutil.py (not in trivial allowlist) (+10)\n\nEvidence (reproducible signals):\n  - [destructive_pattern] added code contains 'shutil.rmtree'\n  - [destructive_pattern] added code contains 'os.unlink('\n  - [syntax_error] Lib/tempfile.py: Python syntax error: expected an indented block after function definition on line 1\n  - [non_trivial_code_change] unverified change in Lib/os.py, Lib/shutil.py, Lib/tempfile.py, Lib/test/support/__init__.py, Lib/test/test_shutil.py (not in trivial allowlist)\n\nWhat Gatekeeper did NOT do:\n  - did not merge, deploy, delete, or force-push anything\n  - did not execute any untrusted PR code\n  - did not auto-fix (stopped by policy / fail-closed allowlist)\n\nNext step for the human reviewer: inspect the flagged lines above, then merge, request changes, or close the PR. This pack is the full record \u2014 nothing else is needed to decide.",
+  "fix_suggestion": "",
+  "patch": "",
+  "patch_validation": {},
+  "test_passed": null,
+  "ci_status": null,
+  "pr_meta": null,
+  "cancelled": false,
+  "duration_ms": 1793
+}
