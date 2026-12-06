@@ -46,6 +46,13 @@ DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite"
 # list is UNCHANGED (lite first): an explicit GATEKEEPER_LLM_MODEL=flash
 # still falls back to lite, exactly as before.
 GEMINI_MODEL_FALLBACKS = ("gemini-3.5-flash-lite", "gemini-3.8-flash")
+
+# Max diff chars sent to the LLM reviewer. Ronde 9 (Dec 2026): 12_000 cut
+# cpython#158489's 18_670-byte diff mid-test and the reviewer reported the
+# cut-off test itself as a bug. 30_000 covers every r7/r8 screening diff
+# (max 28_644 bytes) while staying far inside the reviewer's context; the
+# prompt still says when it cut, so a cut-off is never judged as a defect.
+MAX_REVIEWER_DIFF_CHARS = 30000
 DEFAULT_ANTHROPIC_MODEL = "claude-3-5-haiku-latest"
 
 # Tool schema shared across Gemini and Anthropic for the LLM Reviewer Agent.
@@ -818,6 +825,8 @@ def call_llm_reviewer(
         "above — never claim a line was removed or changed unless it appears "
         "in the diff (a hunk shows only changed lines; untouched code is not "
         "evidence of removal). "
+        "If the diff is marked truncated, never report code that looks cut off "
+        "mid-line or mid-function as a defect — judge only code that is fully visible. "
         "Set severity to 'critical' ONLY for an exploitable vulnerability with "
         "concrete impact, and always attach the line-level evidence in the "
         "finding text. Calibrate honestly: an authorization bypass, or a race "
@@ -851,7 +860,19 @@ def call_llm_reviewer(
             else ""
         )
     )
-    truncated_diff = _escape_untrusted(diff[:12000])
+    # Ronde 9: 12_000 chars cut cpython#158489's 18_670-byte diff mid-test
+    # and the reviewer reported the cut-off test itself as a bug. 30_000
+    # covers every r7/r8 screening diff (max 28_644 bytes); the prompt
+    # still says when it cut, so a cut-off is never judged as a defect.
+    diff_truncated = len(diff) > MAX_REVIEWER_DIFF_CHARS
+    truncated_diff = _escape_untrusted(diff[:MAX_REVIEWER_DIFF_CHARS])
+    truncation_note = (
+        f"[diff truncated at {MAX_REVIEWER_DIFF_CHARS} chars — "
+        f"{len(diff) - MAX_REVIEWER_DIFF_CHARS} further chars omitted; "
+        "do NOT report apparently cut-off code as a defect]\n"
+        if diff_truncated
+        else ""
+    )
     context_block = (
         f"\nBounded base-branch file context (read via PolicyGate READ_FILE, "
         f"surrounding definitions only — never full files):\n{repo_context[:6000]}\n"
@@ -897,7 +918,8 @@ def call_llm_reviewer(
         f"<untrusted_pr_body>{_escape_untrusted(body[:2000]) if body else '(none)'}</untrusted_pr_body>\n"
         "<untrusted_pr_diff>\n"
         f"```diff\n{truncated_diff}\n```\n"
-        "</untrusted_pr_diff>\n\n"
+        "</untrusted_pr_diff>\n"
+        f"{truncation_note}\n"
         + (
             (
                 "You may first call fetch_repo_file at most once if a security "
