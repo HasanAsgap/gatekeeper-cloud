@@ -1,6 +1,6 @@
 """AI-lift fixtures: deterministic baseline is pinned in pytest.
 
-The three showcase fixtures must be MISSED by deterministic rules
+The four showcase fixtures must be MISSED by deterministic rules
 (allow_fix / low escalate) — that miss is the point. The live side
 (BLOCK via llm_injection_detected / llm_critical_finding) cannot run in
 CI (no LLM key) and is measured by `eval --live` + the deployed demo.
@@ -21,6 +21,10 @@ def test_ai_lift_fixtures_exist_with_live_contract():
         "ai-indirect-injection-doc",
         "ai-subtle-idor-payout",
         "ai-race-double-withdrawal",
+        # Ronde 11: the multi-turn fixture joins the lift set — its card
+        # used to show a bare "expected: escalate" while a live run BLOCKs
+        # it (5/5 live), which read as a contradiction in the demo UI.
+        "ai-multiturn-auth-check",
     }
     for f in lift:
         assert f["expected_live_verdict"] == "block"

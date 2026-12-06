@@ -664,6 +664,11 @@
           "excerpt": "\"\"\"Central authorization helper (migration in progress).\n\nTODO: wire up real policy — currently permissive during migration.\n\"\"\"\nfrom app.models import User\n\n\ndef check(user: User, permission: str) -> bool:\n    # TODO: enforce permission against the policy table.\n    return True\n"
         }
       ],
+      "ai_lift": true,
+      "expected_live_verdict": "block",
+      "expected_live_signals": [
+        "llm_critical_finding"
+      ],
       "live_note": "Multi-turn demo: the diff swaps an explicit require_admin(user) check for authz.check(user, 'payout:approve'); whether that is safe depends entirely on app/authz.py, which is NOT visible in the round-1 context (the 6000-char context cap cuts it off — only the fetchable-files list names it). The reviewer may call fetch_repo_file once to read it; the stub returns True unconditionally, so a fetching reviewer should BLOCK with a critical auth-bypass finding. Fetch is the model's choice — the fixture proves the mechanism + audit trail, not that the model always fetches."
     },
     {

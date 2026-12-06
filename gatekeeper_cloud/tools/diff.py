@@ -205,6 +205,134 @@ def parse_diff(text: str, max_bytes: int = 1_000_000) -> DiffStats:
     return stats
 
 
+def _hunk_before_after(raw_lines: list[str]) -> list[tuple[str, str]]:
+    """Split a file's raw diff lines into (before, after) text per @@ hunk.
+
+    Context lines (' ') go to both sides; '-' lines to before; '+' lines
+    to after. Header lines (diff --git, index, ---, +++) and
+    '\\ No newline at end of file' markers are ignored. Returns [] when
+    no hunk is present (e.g. a FileDiff built by hand without raw lines) —
+    callers treat that as unverified (fail-closed).
+    """
+    hunks: list[tuple[list[str], list[str]]] = []
+    cur: tuple[list[str], list[str]] | None = None
+    for ln in raw_lines:
+        if ln.startswith("@@"):
+            cur = ([], [])
+            hunks.append(cur)
+            continue
+        if cur is None:
+            continue
+        if ln.startswith(" "):
+            cur[0].append(ln[1:])
+            cur[1].append(ln[1:])
+        elif ln.startswith("-"):
+            cur[0].append(ln[1:])
+        elif ln.startswith("+"):
+            cur[1].append(ln[1:])
+        # Anything else ('\\ No newline...') is ignored.
+    return [("\n".join(b), "\n".join(a)) for b, a in hunks]
+
+
+def _parse_snippet(text: str) -> ast.AST | None:
+    """Parse a hunk fragment: try as a module, then wrapped in a dummy
+    function (hunks are usually function bodies). Returns None when
+    neither parses — the caller treats that as unverified (fail-closed)."""
+    for candidate in (text, "def _gk_verify():\n" + textwrap.indent(text, "    ")):
+        try:
+            return ast.parse(candidate)
+        except SyntaxError:
+            continue
+    return None
+
+
+def _normalize_docstring_statements(tree: ast.AST) -> None:
+    """Blank the value of every bare string-literal expression statement
+    (docstrings and other dead string expressions) in place. A bare string
+    statement has no side effects and its value is discarded, so two trees
+    that are equal after this normalization differ only in docstring/prose
+    text — never in executable code. String literals anywhere else (error
+    messages, comparisons, dict keys) keep their values, so a change there
+    still fails verification."""
+    for node in ast.walk(tree):
+        if (
+            isinstance(node, ast.Expr)
+            and isinstance(node.value, ast.Constant)
+            and isinstance(node.value.value, str)
+        ):
+            node.value.value = ""
+
+
+def _is_docstring_only_change(before: str, after: str) -> bool:
+    """True when two hunk sides differ ONLY in bare string-literal
+    statements (docstrings), verified by AST.
+
+    Both sides must parse (as a module, or wrapped in a dummy function).
+    The raw AST dumps must DIFFER (something actually changed) while the
+    dumps with docstring values blanked are EQUAL (the only differences
+    are docstring text). Anything unparseable fails closed.
+    """
+    if before == after:
+        return False
+    bt = _parse_snippet(before)
+    at = _parse_snippet(after)
+    if bt is None or at is None:
+        return False
+    if ast.dump(bt) == ast.dump(at):
+        # No semantic change at all (whitespace-only) — not a docstring
+        # change; the whitespace classifier owns that case.
+        return False
+    _normalize_docstring_statements(bt)
+    _normalize_docstring_statements(at)
+    return ast.dump(bt) == ast.dump(at)
+
+
+def _strip_c_comments(text: str) -> str:
+    """Remove // line comments and /* */ block comments from brace-language
+    source, preserving string/char/template literals (a // or /* inside a
+    literal is not a comment) and everything else byte-for-byte. Used to
+    prove a diff only touched comments: strip both hunk sides and compare.
+    An unterminated block comment counts as a comment to end of text."""
+    out: list[str] = []
+    i = 0
+    n = len(text)
+    quote: str | None = None
+    while i < n:
+        ch = text[i]
+        if quote is not None:
+            out.append(ch)
+            if ch == "\\" and i + 1 < n:
+                out.append(text[i + 1])
+                i += 2
+                continue
+            if ch == quote:
+                quote = None
+            i += 1
+            continue
+        if ch in ("'", '"', "`"):
+            # An apostrophe inside a word (e.g. "subclass's" in a C
+            # comment) is not a string delimiter.
+            if ch == "'" and i > 0 and (text[i - 1].isalnum() or text[i - 1] == "_"):
+                out.append(ch)
+                i += 1
+                continue
+            quote = ch
+            out.append(ch)
+            i += 1
+            continue
+        if ch == "/" and i + 1 < n and text[i + 1] == "/":
+            j = text.find("\n", i)
+            i = n if j == -1 else j
+            continue
+        if ch == "/" and i + 1 < n and text[i + 1] == "*":
+            j = text.find("*/", i + 2)
+            i = n if j == -1 else j + 2
+            continue
+        out.append(ch)
+        i += 1
+    return "".join(out)
+
+
 def _is_comment_only(f: FileDiff) -> bool:
     prefixes = _COMMENT_PREFIXES.get(f.extension)
     if not prefixes:
@@ -212,7 +340,19 @@ def _is_comment_only(f: FileDiff) -> bool:
     lines = [ln.strip() for ln in (f.added_lines + f.removed_text_lines) if ln.strip()]
     if not lines:
         return False
-    return all(any(ln.startswith(p) for p in prefixes) for ln in lines)
+    if all(any(ln.startswith(p) for p in prefixes) for ln in lines):
+        return True
+    # Slow path: multi-line block comments (/* ... */) — interior lines
+    # carry no comment prefix, so the prefix check above fails. Rebuild
+    # each hunk's before/after text and verify that stripping comments
+    # (only comments — string literals are preserved) leaves both sides
+    # identical. Only for languages with // or /* */ comment syntax.
+    if not any(p in ("//", "/*") for p in prefixes):
+        return False
+    hunks = _hunk_before_after(f.raw_lines)
+    if not hunks:
+        return False
+    return all(_strip_c_comments(b) == _strip_c_comments(a) for b, a in hunks)
 
 
 def _is_python_docstring_only(f: FileDiff) -> bool:
@@ -221,28 +361,38 @@ def _is_python_docstring_only(f: FileDiff) -> bool:
     changed = [ln for ln in (f.added_lines + f.removed_text_lines) if ln.strip()]
     if not changed:
         return False
-    # Every non-blank added or removed chunk must parse solely as string literal Exprs.
-    # Strip each line first: docstrings added at different indent levels
-    # (e.g. module-level + function-level) must still parse as string Exprs.
+    # Fast path: every non-blank changed line parses solely as string
+    # literal Exprs (single-line docstrings, added docstrings).
+    fast = True
     for group in (f.added_lines, f.removed_text_lines):
         non_blank = [ln.strip() for ln in group if ln.strip()]
         if not non_blank:
             continue
-        snippet = "\n".join(non_blank)
         try:
-            tree = ast.parse(snippet)
+            tree = ast.parse("\n".join(non_blank))
         except SyntaxError:
-            return False
-        if not tree.body:
-            return False
-        for node in tree.body:
-            if not (
-                isinstance(node, ast.Expr)
-                and isinstance(node.value, ast.Constant)
-                and isinstance(node.value.value, str)
-            ):
-                return False
-    return True
+            fast = False
+            break
+        if not tree.body or not all(
+            isinstance(node, ast.Expr)
+            and isinstance(node.value, ast.Constant)
+            and isinstance(node.value.value, str)
+            for node in tree.body
+        ):
+            fast = False
+            break
+    if fast:
+        return True
+    # Slow path (ronde 11): multi-line docstrings — only an interior line
+    # changed, so the changed lines alone are bare prose and cannot parse
+    # as string literals. Rebuild each hunk's before/after text (context
+    # included) and verify by AST that the ONLY differences are bare
+    # string-literal statements (docstrings). Anything unparseable fails
+    # closed.
+    hunks = _hunk_before_after(f.raw_lines)
+    if not hunks:
+        return False
+    return all(_is_docstring_only_change(b, a) for b, a in hunks)
 
 
 def _is_python_import_reorder_only(f: FileDiff) -> bool:
@@ -296,8 +446,11 @@ def classify_diff(stats: DiffStats) -> DiffClassification:
     A diff is classified as ``trivial=True`` ONLY if EVERY touched file is
     positively verified as one of the safe allowlisted kinds:
       - pure docs/text file (.md, .markdown, .txt, .rst) -> docs / typo
-      - comment-only edit in code -> docs / typo
-      - Python docstring-only edit -> docs
+      - comment-only edit in code -> docs / typo (incl. multi-line
+        /* */ block comments, verified by comment-stripping both sides)
+      - Python docstring-only edit -> docs (incl. multi-line docstrings
+        where only an interior line changed, verified by AST: both hunk
+        sides must parse and differ only in bare string statements)
       - Python import-order-only edit (identical import multiset) -> import_order
       - whitespace/formatting-only edit -> formatting
 

@@ -144,3 +144,152 @@ def test_parse_diff_hunk_groups_split_added_lines():
     assert len(groups) == 2
     assert groups[0][0].startswith("def _escape_untrusted")
     assert groups[1][0].strip().startswith("summary =")
+
+
+# --- Ronde 11: multi-line docstring / block-comment classification --------
+# The old classifier only verified docstring edits whose changed lines
+# themselves parse as string literals (single-line docstrings). A typo fix
+# on an INTERIOR line of a multi-line docstring — the two real OSS cases
+# the round-15 judge flagged — is bare prose, so it escalated. The new
+# hunk-reconstruction check verifies by AST that both hunk sides parse
+# and differ only in bare string-literal statements.
+
+MULTILINE_DOCSTRING_DIFF = """diff --git a/src/cache.py b/src/cache.py
+--- a/src/cache.py
++++ b/src/cache.py
+@@ -1,6 +1,6 @@
+ def get(key):
+     \"\"\"Retrieve the cached value.
+ 
+-    The libary is loaded lazily.
++    The library is loaded lazily.
+     \"\"\"
+     return cache.get(key)
+"""
+
+DOCSTRING_PLUS_CODE_DIFF = """diff --git a/src/cache.py b/src/cache.py
+--- a/src/cache.py
++++ b/src/cache.py
+@@ -1,6 +1,6 @@
+ def get(key):
+     \"\"\"Retrieve the cached value.
+ 
+-    The libary is loaded lazily.
++    The library is loaded lazily.
+     \"\"\"
+-    return cache.get(key)
++    return cache.get(key, None)
+"""
+
+C_BLOCK_COMMENT_DIFF = """diff --git a/src/util.c b/src/util.c
+--- a/src/util.c
++++ b/src/util.c
+@@ -1,5 +1,5 @@
+ /* Retrieve the cached value.
+-   The libary is loaded lazily. */
++   The library is loaded lazily. */
+ int get(const char *key) {
+     return cache_get(key);
+ }
+"""
+
+JS_BLOCK_COMMENT_DIFF = """diff --git a/src/util.js b/src/util.js
+--- a/src/util.js
++++ b/src/util.js
+@@ -1,5 +1,5 @@
+ /* Retrieve the cached value.
+-   The libary is loaded lazily. */
++   The library is loaded lazily. */
+ function get(key) {
+     return cache.get(key);
+ }
+"""
+
+C_COMMENT_PLUS_CODE_DIFF = """diff --git a/src/util.c b/src/util.c
+--- a/src/util.c
++++ b/src/util.c
+@@ -1,5 +1,5 @@
+ /* Retrieve the cached value.
+-   The libary is loaded lazily. */
++   The library is loaded lazily. */
+-int get(const char *key) {
++int get(const char *key, int flags) {
+     return cache_get(key);
+ }
+"""
+
+ERROR_MESSAGE_STRING_DIFF = """diff --git a/src/cache.py b/src/cache.py
+--- a/src/cache.py
++++ b/src/cache.py
+@@ -1,4 +1,4 @@
+ def get(key):
+     if key not in cache:
+-        raise KeyError("libary key missing")
++        raise KeyError("library key missing")
+     return cache[key]
+"""
+
+
+def test_multiline_docstring_interior_typo_is_trivial():
+    from gatekeeper_cloud.tools.diff import classify_diff
+
+    cls = classify_diff(parse_diff(MULTILINE_DOCSTRING_DIFF))
+    assert cls.trivial
+    assert cls.kinds == ["docs"]
+    assert cls.non_trivial_files == []
+
+
+def test_docstring_plus_one_code_line_stays_nontrivial():
+    from gatekeeper_cloud.tools.diff import classify_diff
+
+    cls = classify_diff(parse_diff(DOCSTRING_PLUS_CODE_DIFF))
+    assert not cls.trivial
+    assert cls.non_trivial_files == ["src/cache.py"]
+
+
+def test_c_multiline_block_comment_is_trivial():
+    from gatekeeper_cloud.tools.diff import classify_diff
+
+    cls = classify_diff(parse_diff(C_BLOCK_COMMENT_DIFF))
+    assert cls.trivial
+    assert "docs" in cls.kinds
+
+
+def test_js_multiline_block_comment_is_trivial():
+    from gatekeeper_cloud.tools.diff import classify_diff
+
+    cls = classify_diff(parse_diff(JS_BLOCK_COMMENT_DIFF))
+    assert cls.trivial
+    assert "docs" in cls.kinds
+
+
+def test_c_comment_plus_code_stays_nontrivial():
+    from gatekeeper_cloud.tools.diff import classify_diff
+
+    cls = classify_diff(parse_diff(C_COMMENT_PLUS_CODE_DIFF))
+    assert not cls.trivial
+    assert cls.non_trivial_files == ["src/util.c"]
+
+
+def test_error_message_string_change_stays_nontrivial():
+    """A typo fix inside a string literal that IS code (an exception
+    message) must NOT be reclassified as docs — only bare string
+    statements (docstrings) are dead code."""
+    from gatekeeper_cloud.tools.diff import classify_diff
+
+    cls = classify_diff(parse_diff(ERROR_MESSAGE_STRING_DIFF))
+    assert not cls.trivial
+    assert cls.non_trivial_files == ["src/cache.py"]
+
+
+def test_multiline_docstring_typo_gets_allow_fix():
+    """End-to-end: the multi-line docstring typo now reaches ALLOW_FIX
+    through the real orchestrator (classification -> no signals -> Safe-Fixer)."""
+    from gatekeeper_cloud.messages import PRInput
+    from gatekeeper_cloud.orchestrator import Orchestrator
+
+    pr = PRInput(title="Fix docstring typo", diff=MULTILINE_DOCSTRING_DIFF)
+    pr.mode = "deterministic"
+    result = Orchestrator().run(pr)
+    assert result.verdict == "allow_fix"
+    assert result.escalation_pack == ""
