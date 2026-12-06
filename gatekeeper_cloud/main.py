@@ -652,6 +652,22 @@ function showResult(j, terminal){
        const total = n(lr.auth_issues)+n(lr.risk_findings)+n(lr.subtle_bugs);
        return `<h3>LLM reviewer (${esc(lr.provider)} · ${esc(lr.model)})</h3><p>${esc(lr.explanation || 'No explanation returned.')}</p><p><small>LLM findings: ${total} total — ${n(lr.auth_issues)} auth issues · ${n(lr.risk_findings)} risk findings · ${n(lr.subtle_bugs)} subtle bugs. (The Why list above combines these with deterministic-gate signals, so its count differs.)</small></p>`;})()}
      ${(()=>{const lr = j.llm_review || {}; if(!lr.ran) return '';
+       // Ronde 19 F-6/F-7/F-8: evidence coverage + span-gated findings.
+       // A citation that failed the span gate is marked UNVERIFIED and is
+       // never presented as evidence — only verified spans count.
+       const cov = (lr.evidence_coverage === null || lr.evidence_coverage === undefined)
+         ? 'Evidence coverage: n/a — no LLM findings to verify'
+         : `Evidence coverage: ${Number(lr.evidence_coverage).toFixed(2)} (${lr.evidence_verified_count || 0}/${lr.evidence_total_count || 0} findings with verified evidence)`;
+       const fv = lr.findings_verified || [];
+       if(!fv.length) return `<p><small>${esc(cov)}</small></p>`;
+       const rows = fv.map(f => {
+         const badge = f.span_verified ? '✓ verified evidence' : '⚠ UNVERIFIED — not shown as evidence';
+         const cites = (f.citations || []).map(c =>
+           `<li><code>${esc(c.text)}</code> — ${c.span_verified ? '✓ span verified' : '⚠ UNVERIFIED'}</li>`).join('');
+         return `<li><b>[${esc(f.trap_class || 'unclassified')}]</b> ${esc(f.text)} <small>(${esc(badge)})</small>${cites ? `<ul>${cites}</ul>` : ' <small>(no citation quoted — no verified evidence)</small>'}</li>`;
+       }).join('');
+       return `<h3>Evidence — span-gated citations (Falsify-style)</h3><p><small>${esc(cov)}</small></p><ul>${rows}</ul>`;})()}
+     ${(()=>{const lr = j.llm_review || {}; if(!lr.ran) return '';
        const fc = lr.fetch_calls || [];
        // Round 2 section: show it when a second round ran OR any fetch was
        // attempted (a failed round-2 post can leave rounds == 1 with a

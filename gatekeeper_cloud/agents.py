@@ -33,6 +33,7 @@ from typing import Any
 from .llm import call_llm_reviewer
 from .messages import AgentStep, GateCheckRecord, LLMReviewResult
 from .policy import Action, Policy, PolicyGate, Signal
+from .span_gate import coerce_finding, coverage_label, verify_findings
 from .tools.secrets import redact_secrets
 from .tools import (
     DiffClassification,
@@ -89,27 +90,6 @@ _CODE_DANGER_RES: list[tuple[str, re.Pattern[str]]] = [
 
 _BRACKETS = {"(": ")", "[": "]", "{": "}"}
 _CLOSERS = {")", "]", "}"}
-
-def _meaningful_findings(items: object) -> list[str]:
-    """Keep only real LLM findings; drop placeholder strings.
-
-    Models often emit the literal string "None" (or "no issues") as a list
-    item when a category is empty. Scoring those as findings produces
-    nonsense reasons like "auth issue: None".
-    """
-    placeholders = {
-        "none", "n/a", "na", "null", "no", "-", "--",
-        "no issues", "no issue", "no findings", "no finding",
-        "no bugs", "no bug", "no auth issues", "no auth issue",
-        "no risk", "no risks", "nothing", "nothing found", "none found",
-    }
-    out: list[str] = []
-    for x in (items or []):
-        text = str(x).strip()
-        if text and text.lower() not in placeholders:
-            out.append(text)
-    return out
-
 
 def _is_comment_line(line: str, ext: str) -> bool:
     s = line.strip()
@@ -716,6 +696,11 @@ class LLMReviewerAgent:
         fetch_cb: Callable[[str, str], tuple[str, bool]] | None = None
         fetchable_paths: list[str] = []
         context_by_path: dict[str, str] = {}
+        # Ronde 19 F-8: excerpts actually handed to round 2, keyed by
+        # path — the span gate verifies citations ONLY against the diff,
+        # the repo context, and these fetched excerpts. A citation from
+        # a file that was never fetched has no source here, so it fails.
+        fetched_excerpts: dict[str, str] = {}
         if repo_context_items:
             for item in repo_context_items:
                 p = str(item.get("path", "") or "")
@@ -764,6 +749,7 @@ class LLMReviewerAgent:
                         ))
                     if ok_fetch and fetched:
                         clean = redact_secrets(fetched)[:6000]
+                        fetched_excerpts[path] = clean
                         trace.append(AgentStep(
                             agent="llm_reviewer",
                             event="fetch_repo_file",
@@ -799,6 +785,7 @@ class LLMReviewerAgent:
                         False,
                     )
                 clean = redact_secrets(excerpt)[:6000]
+                fetched_excerpts[path] = clean
                 trace.append(AgentStep(
                     agent="llm_reviewer",
                     event="fetch_repo_file",
@@ -842,11 +829,43 @@ class LLMReviewerAgent:
         # Drop placeholder findings: models often emit the literal string
         # "None" (or "no issues") as a list item when a category is empty,
         # and that must not become a scored reason ("auth issue: None").
-        risk_findings = _meaningful_findings(rev.get("risk_findings"))
-        subtle_bugs = _meaningful_findings(rev.get("subtle_bugs"))
-        auth_issues = _meaningful_findings(rev.get("auth_issues"))
+        # coerce_finding also pulls an inline [trap-class] label and any
+        # explicit citation out of a structured finding dict.
+        auth_items = [c for c in (coerce_finding(x) for x in (rev.get("auth_issues") or [])) if c]
+        subtle_items = [c for c in (coerce_finding(x) for x in (rev.get("subtle_bugs") or [])) if c]
+        risk_items = [c for c in (coerce_finding(x) for x in (rev.get("risk_findings") or [])) if c]
+        risk_findings = [c["text"] for c in risk_items]
+        subtle_bugs = [c["text"] for c in subtle_items]
+        auth_issues = [c["text"] for c in auth_items]
         explanation = str(rev.get("explanation", "") or "").strip()
         severity = str(rev.get("severity", "") or "").strip().lower()
+
+        # Ronde 19 F-8/F-6/F-7 — span-gate post-processing (annotation
+        # only: it never adds/removes signals or changes the verdict).
+        # Every quoted span in every finding must be an exact substring
+        # (whitespace-normalised) of the diff, the repo context, or a
+        # file excerpt actually fetched this run. Citations that fail
+        # are marked UNVERIFIED in findings_verified and are never
+        # presented as evidence; coverage is the share of findings
+        # whose citations all verify (None when there are no findings).
+        _finding_items = (
+            [{**c, "category": "auth_issue"} for c in auth_items]
+            + [{**c, "category": "subtle_bug"} for c in subtle_items]
+            + [{**c, "category": "risk_finding"} for c in risk_items]
+        )
+        _sources = [diff, repo_context] + list(context_by_path.values()) + list(fetched_excerpts.values())
+        findings_verified, evidence_coverage = verify_findings(_finding_items, _sources)
+        evidence_verified_count = sum(1 for f in findings_verified if f["span_verified"])
+        evidence_total_count = len(findings_verified)
+        trap_counts = dict(Counter(f["trap_class"] for f in findings_verified))
+        trace.append(AgentStep(
+            agent="llm_reviewer",
+            event="span_gate",
+            detail=(
+                coverage_label(evidence_coverage, evidence_total_count, evidence_verified_count)
+                + "; unverified citations are marked UNVERIFIED, not shown as evidence"
+            ),
+        ))
 
         vetoed_actions: list[str] = []
 
@@ -1057,6 +1076,11 @@ class LLMReviewerAgent:
             fetch_calls=raw.fetch_calls,
             rounds=raw.rounds,
             round2_empty=raw.round2_empty,
+            findings_verified=findings_verified,
+            evidence_coverage=evidence_coverage,
+            evidence_verified_count=evidence_verified_count,
+            evidence_total_count=evidence_total_count,
+            trap_counts=trap_counts,
         )
         return result, new_signals, trace, gate_records
 

@@ -65,6 +65,18 @@ class LLMReviewResult(BaseModel):
     # after one retry — the run keeps the deterministic verdict and says so
     # instead of silently presenting an empty review (fix ronde 2).
     round2_empty: bool = False
+    # Ronde 19 F-8/F-6/F-7 (span-gate, evidence coverage, trap taxonomy):
+    # per-finding verification records — {"text", "category",
+    # "trap_class", "citations": [{"text", "span_verified"}],
+    # "span_verified"} — plus the run's evidence-coverage share
+    # (verified findings / total findings). coverage is None when the
+    # reviewer produced zero findings: honest "nothing to verify",
+    # never a fake 1.0. trap_counts aggregates findings per trap class.
+    findings_verified: list[dict[str, Any]] = Field(default_factory=list)
+    evidence_coverage: float | None = None
+    evidence_verified_count: int = 0
+    evidence_total_count: int = 0
+    trap_counts: dict[str, int] = Field(default_factory=dict)
     fallback_reason: str = ""
     # True when the reviewer did not run because the per-IP RPM budget was hit.
     # A rate-limit refusal keeps the deterministic verdict (with a badge) and
@@ -84,6 +96,13 @@ class RunResult(BaseModel):
     gate_checks: list[GateCheckRecord] = Field(default_factory=list)
     classification: list[str] = Field(default_factory=list)
     llm_review: LLMReviewResult | None = None
+    # Ronde 19 F-6: evidence-coverage share for this run (mirrors
+    # llm_review.evidence_coverage; None when the reviewer produced no
+    # findings). Surfaced in the API response and the result card.
+    evidence_coverage: float | None = None
+    evidence_verified_count: int = 0
+    evidence_total_count: int = 0
+    trap_counts: dict[str, int] = Field(default_factory=dict)
     summary: str = ""
     summary_mode: str = "deterministic stub"
     escalation_pack: str = ""
