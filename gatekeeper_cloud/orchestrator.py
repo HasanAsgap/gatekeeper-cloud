@@ -38,6 +38,7 @@ from .agents import (
     TestRunnerAgent,
 )
 from .audit import AuditTrail, new_run_id
+from .citations import verify_review_citations
 from .github import fetch_base_file_context, format_repo_context
 from .llm import (
     consume_run_budget,
@@ -184,6 +185,12 @@ class Orchestrator:
         live_requested = (pr.mode == "live") or (llm_cfg.mode == "live")
         llm_review: LLMReviewResult | None = None
         budget_counted = False
+        # Citation span-gate (ronde 19, F-8): filled after a live review
+        # runs; stays empty on deterministic-only runs.
+        citation_verification: dict[str, Any] = {}
+        # Excerpts the reviewer fetched multi-turn — part of the evidence
+        # corpus the span-gate checks quoted spans against.
+        fetched_excerpts: list[str] = []
 
         if live_requested and llm_cfg.live_ready and not pr.simulate_redteam:
             # 1 run = 1 RPM hit: consume the run's single budget token up front;
@@ -280,7 +287,10 @@ class Orchestrator:
                                 return "", False
                             if not items:
                                 return "", False
-                            return str(items[0].get("excerpt", "") or ""), True
+                            excerpt = str(items[0].get("excerpt", "") or "")
+                            if excerpt:
+                                fetched_excerpts.append(excerpt)
+                            return excerpt, True
 
                         repo_fetcher = _ondemand_fetch
                     llm_review, llm_signals, llm_trace, llm_gates = self.llm_reviewer.review(
@@ -301,6 +311,31 @@ class Orchestrator:
                     for s in llm_trace:
                         emit(s)
                     gate_checks.extend(llm_gates)
+
+                    # Citation span-gate (ronde 19, F-6/F-7/F-8): audit the
+                    # reviewer's quoted spans against the evidence this run
+                    # actually had — diff + body + base context + any file
+                    # fetched multi-turn. A finding whose quotes match
+                    # nothing is reported UNVERIFIED, never as proof; the
+                    # gate audits evidence, it never changes the verdict.
+                    if llm_review is not None and llm_review.ran:
+                        evidence = [pr.diff, pr.body, repo_context_text] + fetched_excerpts
+                        findings = (
+                            list(llm_review.auth_issues)
+                            + list(llm_review.subtle_bugs)
+                            + list(llm_review.risk_findings)
+                        )
+                        citation_verification = verify_review_citations(findings, evidence)
+                        cov = citation_verification["coverage_percent"]
+                        step(
+                            "llm_reviewer",
+                            "citation_check",
+                            f"span-gate: {citation_verification['verified']}/"
+                            f"{citation_verification['total_findings']} findings "
+                            f"span-verified, coverage "
+                            f"{cov if cov is not None else 'n/a (no findings)'}"
+                            f"{'%' if cov is not None else ''}",
+                        )
 
                     if llm_signals:
                         signals.extend(llm_signals)
@@ -339,6 +374,7 @@ class Orchestrator:
                 pr, run_id, trace, gate_checks, started,
                 cancelled=True, decision=decision, signals=signals,
                 classification=classification.kinds, llm_review=llm_review,
+                citation_verification=citation_verification,
             )
 
         # 3. TestRunner / GitHub CI Status evaluation.
@@ -397,6 +433,7 @@ class Orchestrator:
                     pr, run_id, trace, gate_checks, started,
                     cancelled=True, decision=decision, signals=signals,
                     classification=classification.kinds, llm_review=llm_review,
+                    citation_verification=citation_verification,
                     test_passed=test_passed, ci_status=ci_status,
                 )
 
@@ -490,6 +527,7 @@ class Orchestrator:
                 pr, run_id, trace, gate_checks, started,
                 cancelled=True, decision=decision, signals=signals,
                 classification=classification.kinds, llm_review=llm_review,
+                citation_verification=citation_verification,
                 test_passed=test_passed, ci_status=ci_status,
             )
 
@@ -536,6 +574,7 @@ class Orchestrator:
             signals=signals,
             classification=classification.kinds,
             llm_review=llm_review,
+            citation_verification=citation_verification,
             summary=summary,
             mode=mode_label,
             escalation_pack=escalation_pack,
@@ -557,6 +596,7 @@ class Orchestrator:
         signals: list[Signal] | None = None,
         classification: list[str] | None = None,
         llm_review: LLMReviewResult | None = None,
+        citation_verification: dict[str, Any] | None = None,
         summary: str = "",
         mode: str = "LLM: deterministic stub",
         escalation_pack: str = "",
@@ -585,6 +625,7 @@ class Orchestrator:
             gate_checks=gate_checks,
             classification=classification or [],
             llm_review=llm_review,
+            citation_verification=citation_verification or {},
             summary=summary or ("Run cancelled by kill switch." if cancelled else ""),
             summary_mode=mode,
             escalation_pack=escalation_pack,

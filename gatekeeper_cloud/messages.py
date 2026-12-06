@@ -84,6 +84,12 @@ class RunResult(BaseModel):
     gate_checks: list[GateCheckRecord] = Field(default_factory=list)
     classification: list[str] = Field(default_factory=list)
     llm_review: LLMReviewResult | None = None
+    # Citation span-gate (ronde 19, F-6/F-7/F-8): per-finding verification of
+    # the live reviewer's quoted spans against the run's evidence, plus
+    # evidence-coverage % and trap-class labels. Empty when the live
+    # reviewer did not run — a deterministic-only run has no LLM claims
+    # to audit.
+    citation_verification: dict[str, Any] = Field(default_factory=dict)
     summary: str = ""
     summary_mode: str = "deterministic stub"
     escalation_pack: str = ""

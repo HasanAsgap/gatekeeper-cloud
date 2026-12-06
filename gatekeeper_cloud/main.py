@@ -657,6 +657,14 @@ function showResult(j, terminal){
        const n = (a)=>((a||[]).length);
        const total = n(lr.auth_issues)+n(lr.risk_findings)+n(lr.subtle_bugs);
        return `<h3>LLM reviewer (${esc(lr.provider)} · ${esc(lr.model)})</h3><p>${esc(lr.explanation || 'No explanation returned.')}</p><p><small>LLM findings: ${total} total — ${n(lr.auth_issues)} auth issues · ${n(lr.risk_findings)} risk findings · ${n(lr.subtle_bugs)} subtle bugs. (The Why list above combines these with deterministic-gate signals, so its count differs.)</small></p>`;})()}
+     ${(()=>{const cv = j.citation_verification || {}; if(!cv.total_findings) return '';
+       const cov = cv.coverage_percent;
+       const chips = (cv.trap_classes || []).map(c=>`<span class="badge">${esc(c)}</span>`).join(' ');
+       const unv = (cv.findings || []).filter(f=>f.status === 'unverified');
+       return `<h3>Citation check — span gate (exact-substring, like-for-like with Falsify's contract)</h3>
+       <p>Evidence coverage: <b>${cov === null || cov === undefined ? 'n/a (no findings)' : cov + '%'}</b> <small>— ${cv.verified} of ${cv.total_findings} atomic findings backed by a quoted span that is an exact substring of the diff, PR body, base context, or a fetched file; ${cv.unverified} unverified · ${cv.uncited} uncited. The gate audits evidence only; it never changes the verdict.</small></p>
+       ${chips ? `<p><small>Trap classes (heuristic labels):</small> ${chips}</p>` : ''}
+       ${unv.length ? `<p><b>UNVERIFIED — quoted, but no matching span in the evidence:</b></p><ul>${unv.map(f=>`<li>${esc(f.finding)}</li>`).join('')}</ul>` : '<p><small>No unverified quotes — every quoted span matched the evidence.</small></p>'}`;})()}
      ${(()=>{const lr = j.llm_review || {}; if(!lr.ran) return '';
        const fc = lr.fetch_calls || [];
        // Round 2 section: show it when a second round ran OR any fetch was
