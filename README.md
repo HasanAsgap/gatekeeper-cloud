@@ -1,10 +1,10 @@
 # Gatekeeper Cloud
 
-## Verified results — HEAD `21b9caa` (Dec 6, 2026, re-runnable from this repo)
+## Verified results — HEAD `fc48bee` (Dec 6, 2026, re-runnable from this repo)
 
 | Check | Result |
 |---|---|
-| pytest | **204/204** |
+| pytest | **214/214** |
 | Eval suite (70 fixtures) | **70/70** — standard 36/36, adversarial 24/24, OSS 10/10 |
 | Unsafe auto-fix | **0** |
 | Escalation recall | **49/49 (100%)** |
