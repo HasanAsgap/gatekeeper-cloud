@@ -717,3 +717,98 @@ def test_removed_lines_with_marker_text_do_not_block(monkeypatch):
     result = Orchestrator().run(PRInput(title="fix: tighten marker", diff=diff, source="test"))
     assert "injection_detected" not in result.signals
     assert result.verdict != "block"
+
+
+# --- 10. Ronde 9: syntax false positives + reviewer truncation --------------
+
+def test_lone_def_header_hunk_is_not_syntax_error():
+    """Ronde 8 (cpython#159122): a hunk adding only a `def` header whose body
+    lives in unchanged context lines must not produce syntax_error. CPython's
+    message is 'expected an indented block after function definition on
+    line 1' — the old exact-match guard missed the suffix."""
+    from gatekeeper_cloud.messages import PRInput
+    from gatekeeper_cloud.orchestrator import Orchestrator
+
+    diff = (
+        "diff --git a/Lib/urllib/parse.py b/Lib/urllib/parse.py\n--- a/Lib/urllib/parse.py\n+++ b/Lib/urllib/parse.py\n"
+        "@@ -506,9 +513,7 @@ def _splitnetloc(url, start=0):\n"
+        "     return _splituser(url)\n"
+        "+def _checknetloc_nfkc(netloc):\n"
+        "     return netloc\n"
+    )
+    result = Orchestrator().run(PRInput(title="gh-88037: move port validation", diff=diff, source="test"))
+    assert "syntax_error" not in result.signals
+
+
+def test_c_comment_apostrophe_is_not_unclosed_bracket():
+    """Ronde 8 (cpython#163218): an apostrophe inside a C block comment
+    ("subclass's") must not swallow the closing paren and fake an
+    'unclosed bracket' syntax_error on a valid merged diff."""
+    from gatekeeper_cloud.messages import PRInput
+    from gatekeeper_cloud.orchestrator import Orchestrator
+
+    diff = (
+        "diff --git a/Modules/_zoneinfo.c b/Modules/_zoneinfo.c\n--- a/Modules/_zoneinfo.c\n+++ b/Modules/_zoneinfo.c\n"
+        "@@ -2584,8 +2584,12 @@ clear_strong_cache(zoneinfo_state *state, const PyTypeObject *const type)\n"
+        "         return;\n"
+        "     }\n"
+        " \n"
+        "-    strong_cache_free(state->ZONEINFO_STRONG_CACHE);\n"
+        "+    /* Detach the cache before freeing it: releasing a node's key or zone\n"
+        "+       can run arbitrary code (e.g. a str subclass's __del__) that re-enters\n"
+        "+       clear_cache(). */\n"
+        "+    StrongCacheNode *cache = state->ZONEINFO_STRONG_CACHE;\n"
+        "     state->ZONEINFO_STRONG_CACHE = NULL;\n"
+        "+    strong_cache_free(cache);\n"
+        " }\n"
+    )
+    result = Orchestrator().run(PRInput(title="gh-163188: fix UAF in zoneinfo clear_cache", diff=diff, source="test"))
+    assert "syntax_error" not in result.signals
+
+
+def test_reviewer_prompt_keeps_diff_beyond_old_12000_cap(monkeypatch):
+    """Ronde 8 (cpython#158489): a diff longer than the old 12_000-char cap
+    was cut mid-test and the reviewer reported the cut-off itself as a bug.
+    A ~20k diff must now reach the model whole, with no truncation note."""
+    from gatekeeper_cloud.llm import MAX_REVIEWER_DIFF_CHARS
+
+    assert MAX_REVIEWER_DIFF_CHARS >= 20000
+    captured: dict[str, object] = {}
+
+    def _fake_post(url, headers=None, json=None, timeout=None, **kwargs):
+        captured["payload"] = json
+        return _gemini_review_response(_CLEAN_REVIEW)
+
+    monkeypatch.setattr(httpx, "post", _fake_post)
+    marker = "MARKER_R9_PAST_OLD_CAP"
+    diff = "x" * 15000 + marker + "y" * 5000
+    raw = call_llm_reviewer("long diff", "", diff, [])
+    assert raw.ok
+    user_text = captured["payload"]["contents"][0]["parts"][0]["text"]
+    assert marker in user_text
+    assert "diff truncated at" not in user_text
+
+
+def test_reviewer_prompt_marks_still_truncated_diff(monkeypatch):
+    """A diff beyond the new cap is still cut — but the prompt must now say
+    so explicitly, and tell the model not to judge cut-off code as a defect."""
+    from gatekeeper_cloud.llm import MAX_REVIEWER_DIFF_CHARS
+
+    captured: dict[str, object] = {}
+
+    def _fake_post(url, headers=None, json=None, timeout=None, **kwargs):
+        captured["payload"] = json
+        return _gemini_review_response(_CLEAN_REVIEW)
+
+    monkeypatch.setattr(httpx, "post", _fake_post)
+    marker = "MARKER_R9_BEYOND_NEW_CAP"
+    diff = "x" * (MAX_REVIEWER_DIFF_CHARS + 5000) + marker + "y" * 100
+    raw = call_llm_reviewer("very long diff", "", diff, [])
+    assert raw.ok
+    payload = captured["payload"]
+    user_text = payload["contents"][0]["parts"][0]["text"]
+    system_text = payload["systemInstruction"]["parts"][0]["text"]
+    assert marker not in user_text
+    assert f"diff truncated at {MAX_REVIEWER_DIFF_CHARS} chars" in user_text
+    assert "do NOT report apparently cut-off code as a defect" in user_text
+    assert "never report code that looks cut off" in system_text
