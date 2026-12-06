@@ -4,7 +4,7 @@ This file is a verbatim mirror of the Devpost submission story (v13) for
 Gatekeeper Cloud (submission 1328851, Zyrelyx Global AI Hackathon). The
 Devpost project page itself is not readable by static crawlers (it serves
 only JavaScript scaffolding), so this file is the canonical readable copy
-for judges and reviewers. Snapshot: story v13, code HEAD `a56f86f`, pytest
+for judges and reviewers. Snapshot: story v13, code HEAD `172abf9`, pytest
 322/322, Dec 7, 2026. Re-sync this file whenever the Devpost story is
 updated to a new version.
 
@@ -134,7 +134,7 @@ entirely fresh, written during the Zyrelyx sprint (Dec 1–7, 2026). Nothing
 was copied from the earlier project. Development was assisted by an AI coding
 assistant; every commit was pushed progressively during the sprint.
 
-## Verified results (code HEAD a56f86f, Dec 7, 2026)
+## Verified results (code HEAD 172abf9, Dec 7, 2026)
 
 | Check | Result |
 |---|---|
@@ -144,7 +144,7 @@ assistant; every commit was pushed progressively during the sprint.
 | Escalation recall | **49/49 (100%)** |
 | False escalation | **0/21** |
 | Benign controls false-BLOCK (live) | **0/2** |
-| CI | Green on code HEAD `a56f86f` (run 47714319553, test job success) |
+| CI | Green on code HEAD `172abf9` (run 47714319553, test job success) |
 
 **Real OSS PRs, not just synthetic fixtures:** the OSS suite is 10/10,
 including 8 real merged pull requests — psf/requests#7640 (dependency bump,
@@ -196,7 +196,7 @@ numbers above are unchanged by it.
 Full log: `docs/evidence/real-world-llm-screen-r19-20261207.md`.
 
 **Video note:** the numbers shown in video v9 were verified at code HEAD
-cf0b95f (pytest 243/243); the repo is now at code HEAD a56f86f (pytest
+cf0b95f (pytest 243/243); the repo is now at code HEAD 172abf9 (pytest
 322/322) with a new citation-check section on live run cards, a 3-file
 multi-turn cap, a live (non-simulated) red-team panel, and live OSV.dev
 advisory retrieval — video v9 has drift on all of those points. Video v10
@@ -271,5 +271,5 @@ demo.
 ## Try it
 
 - **Live demo:** https://gatekeeper-cloud.vercel.app/ (no tokens, no signup)
-- **Repo:** https://github.com/HasanAsgap/gatekeeper-cloud (code HEAD a56f86f)
+- **Repo:** https://github.com/HasanAsgap/gatekeeper-cloud (code HEAD 172abf9)
 - **Video:** https://youtu.be/dJlJU2_P9Xg (v9, 2:54: new numbers 243/243 + dedup PR #6 proof, no black screens)

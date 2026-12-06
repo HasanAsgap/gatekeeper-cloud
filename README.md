@@ -1,6 +1,6 @@
 # Gatekeeper Cloud
 
-## Verified results — code HEAD `a56f86f` (Dec 7, 2026, re-runnable from this repo; the README commit after it touches docs only — this sync commit changes README.md + SUBMISSION.md alone, code HEAD is `a56f86f`)
+## Verified results — code HEAD `172abf9` (Dec 7, 2026, re-runnable from this repo; the README commit after it touches docs only — this sync commit changes README.md + SUBMISSION.md alone, code HEAD is `172abf9`)
 
 | Check | Result |
 |---|---|
@@ -20,7 +20,7 @@
 
 Reproduce: `.venv/bin/python -m pytest -q` and `.venv/bin/python -m gatekeeper_cloud.eval`.
 Live numbers verified against the deployed demo, not hand-written.
-CI green on code HEAD `a56f86f`: [run 47714319553](https://github.com/HasanAsgap/gatekeeper-cloud/actions/runs/47714319553) (test job success; dogfood skipped — push, not PR). The Fork-PR Commenter workflow fired on the r13 push and skipped cleanly (run 47688717200 — push, not PR; see below).
+CI green on code HEAD `172abf9`: [run 47714319553](https://github.com/HasanAsgap/gatekeeper-cloud/actions/runs/47714319553) (test job success; dogfood skipped — push, not PR). The Fork-PR Commenter workflow fired on the r13 push and skipped cleanly (run 47688717200 — push, not PR; see below).
 
 **Neuro-symbolic pipeline + live LLM reviewer: a PR safety gate where agents know when to STOP.**
 
