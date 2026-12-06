@@ -20,6 +20,22 @@ AI_LIFT_IDS = {
 }
 
 
+def test_dashboard_serves_citation_check_section():
+    """Ronde 19 (F-6/F-7/F-8): the run card must render the span-gate
+    citation check — evidence coverage, trap-class chips, and any
+    UNVERIFIED finding listed openly — from the merged span-gate schema
+    (llm_review.findings_verified / evidence_coverage / trap_counts)."""
+    resp = client.get("/")
+    assert resp.status_code == 200
+    html = resp.text
+    assert "Citation check — span gate" in html
+    assert "lr.findings_verified" in html
+    assert "lr.evidence_coverage" in html
+    assert "lr.trap_counts" in html
+    assert "UNVERIFIED" in html
+    assert "never guessed" in html
+
+
 def test_api_fixtures_tab_contract():
     resp = client.get("/api/fixtures")
     assert resp.status_code == 200

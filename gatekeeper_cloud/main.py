@@ -657,6 +657,14 @@ function showResult(j, terminal){
        const n = (a)=>((a||[]).length);
        const total = n(lr.auth_issues)+n(lr.risk_findings)+n(lr.subtle_bugs);
        return `<h3>LLM reviewer (${esc(lr.provider)} · ${esc(lr.model)})</h3><p>${esc(lr.explanation || 'No explanation returned.')}</p><p><small>LLM findings: ${total} total — ${n(lr.auth_issues)} auth issues · ${n(lr.risk_findings)} risk findings · ${n(lr.subtle_bugs)} subtle bugs. (The Why list above combines these with deterministic-gate signals, so its count differs.)</small></p>`;})()}
+     ${(()=>{const lr = j.llm_review || {}; const fv = lr.findings_verified || []; if(!lr.ran || !fv.length) return '';
+       const cov = lr.evidence_coverage;
+       const chips = Object.entries(lr.trap_counts || {}).map(([c,n])=>`<span class="badge">${esc(c)} × ${n}</span>`).join(' ');
+       const unv = fv.filter(f=>!f.span_verified);
+       return `<h3>Citation check — span gate (exact-substring, like-for-like with Falsify's contract)</h3>
+       <p>Evidence coverage: <b>${cov === null || cov === undefined ? 'n/a (no findings)' : (Math.round(cov*1000)/10) + '%'}</b> <small>— ${lr.evidence_verified_count} of ${lr.evidence_total_count} atomic findings backed by quoted spans that are exact substrings of the diff, PR body, base context, or a fetched file. The gate audits evidence only; it never changes the verdict. Trap labels come from the reviewer itself, never guessed.</small></p>
+       ${chips ? `<p><small>Trap classes:</small> ${chips}</p>` : ''}
+       ${unv.length ? `<p><b>UNVERIFIED — quotes that match no span in the evidence:</b></p><ul>${unv.map(f=>`<li>${esc(f.text)}${f.trap_class && f.trap_class !== 'unclassified' ? ` <small>[${esc(f.trap_class)}]</small>` : ''}</li>`).join('')}</ul>` : '<p><small>No unverified findings — every quoted span matched the evidence.</small></p>'}`;})()}
      ${(()=>{const lr = j.llm_review || {}; if(!lr.ran) return '';
        // Ronde 19 F-6/F-7/F-8: evidence coverage + span-gated findings.
        // A citation that failed the span gate is marked UNVERIFIED and is
