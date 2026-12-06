@@ -17,7 +17,7 @@ on:
         type: string
         default: "deterministic"
       fail-on:
-        description: "Fail the check on verdict (block | escalate | none)"
+        description: "Fail the check on verdict (block | escalate | none) — block (default): only BLOCK fails the check; ESCALATE passes and stays a human decision"
         required: false
         type: string
         default: "block"

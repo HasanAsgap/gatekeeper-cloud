@@ -101,10 +101,11 @@ the Action itself on run 47655425478.
   gracefully (logged, `continue-on-error`), the verdict still lands
   in the step summary and the job result. Not tested with a live fork
   PR in this round.
-- **One new comment per push:** `gh pr comment` appends; repeated
-  pushes on one PR post one comment per run (PR #4 shows four bot
-  comments across its runs: 7458108691, 7458152644, 7458228848,
-  7458264422). No dedup/update-in-place yet.
+- **One comment per PR (FIXED ronde 8):** `post_comment.py` updates a
+  single bot comment in place (hidden marker); PR #6 proved it live
+  (comment 7459735946 posted on run 1, updated on run 2 — see
+  `pr-bot-dedup-20261206.md`). Comments posted before the fix stay as
+  history (no marker, not retro-updated).
 - **Suggestions only for Safe-Fixer patches:** a suggestion is posted
   only when verdict is `allow_fix` AND the Safe-Fixer found a hygiene
   defect (leftover typo / trailing whitespace / unsorted import).

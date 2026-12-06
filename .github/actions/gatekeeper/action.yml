@@ -8,7 +8,7 @@ inputs:
     required: false
     default: "auto"
   fail-on:
-    description: "Fail workflow on verdict: block, escalate, or none"
+    description: "Fail workflow on verdict: block (default — only BLOCK fails the job; ESCALATE passes and stays a human decision), escalate, or none"
     required: false
     default: "block"
   pr-title:
@@ -98,6 +98,8 @@ runs:
     # continue-on-error: a missing permission must never hide the verdict
     # or fail the gate itself. They no-op gracefully when there is no PR
     # event (push), no token, or a fork PR (GITHUB_TOKEN is read-only there).
+    # The comment step updates ONE bot comment in place (dedup by a hidden
+    # marker), so repeated pushes never pile up comments (PR #4 had four).
     - name: Post PR comment with verdict
       id: comment
       if: ${{ always() && inputs.post-comment == 'true' }}
@@ -106,13 +108,13 @@ runs:
       env:
         GH_TOKEN: ${{ inputs.github-token }}
         PR_NUMBER: ${{ github.event.pull_request.number }}
+        GITHUB_REPOSITORY: ${{ github.repository }}
       run: |
         if [ -z "${GH_TOKEN:-}" ] || [ -z "${PR_NUMBER:-}" ] || [ ! -f /tmp/gk-summary.md ]; then
           echo "skip PR comment: no token, no PR event, or no summary file"
           exit 0
         fi
-        gh pr comment "$PR_NUMBER" --repo "${{ github.repository }}" --body-file /tmp/gk-summary.md
-        echo "posted PR comment on #${PR_NUMBER}"
+        python3 "${{ github.action_path }}/post_comment.py"
 
     - name: Create Check Run with verdict
       id: check-run
