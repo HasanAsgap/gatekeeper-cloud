@@ -246,8 +246,9 @@ head-to-head claim, stated plainly so a judge can check it:
 - **Same citation discipline as Falsify, on real PRs instead of a
   self-written corpus.** Our head-to-head rival Falsify (Diqzhk) proves its
   span-gate on 10 cases it wrote and labelled itself (eval 10/10 vs a 4/10
-  baseline), in a static single-page app with no public deployment, no
-  video, and no GitHub integration. We adopted its two sharpest ideas —
+  baseline), in a static single-page app with a demo video (published Dec 4,
+  2026, https://youtu.be/n6L-AUcZjg8) but no public deployment and no GitHub
+  integration. We adopted its two sharpest ideas —
   the exact-substring span-gate for reviewer citations and named trap
   classes — and run them on real PRs through a live reviewer: every quoted
   span must be an exact substring of the diff, PR body, base context, or
