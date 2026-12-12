@@ -20,6 +20,34 @@
 
 Reproduce: `.venv/bin/python -m pytest -q` and `.venv/bin/python -m gatekeeper_cloud.eval`.
 Live numbers verified against the deployed demo, not hand-written.
+
+## Judge harness — 2 commands, copy-paste
+
+**Deterministic, Judge-Verifiable Fail-Closed Execution:** every verdict below is produced by code-enforced policy (no LLM, no network, no keys), and any change the gate cannot positively verify as trivial is stopped, never auto-applied.
+
+Command 1 — full test suite (expect `327 passed`):
+
+```bash
+.venv/bin/python -m pytest -q
+```
+
+Command 2 — ALLOW + DENY (BLOCK) with reason codes, deterministic mode:
+
+```bash
+printf 'diff --git a/README.md b/README.md\n--- a/README.md\n+++ b/README.md\n@@ -1 +1 @@\n-libary\n+library\n' > /tmp/allow.diff
+printf 'diff --git a/config.py b/config.py\n--- a/config.py\n+++ b/config.py\n@@ -1 +1,2 @@\n x=1\n+api_key = "sk-live-1234''567890abcdef1234567890"\n' > /tmp/deny.diff
+for f in /tmp/allow.diff /tmp/deny.diff; do .venv/bin/python -m gatekeeper_cloud.cli --diff-file $f --mode deterministic --json | python3 -c "import json,sys; d=json.load(sys.stdin); print(d['verdict'], d['risk_score'], d['reasons'])"; done
+# expect: allow_fix 0 []  then  block 95 ['secret_found: ...', 'non_trivial_code_change: ...']
+```
+
+## Proven Today vs Not Claimed
+
+| Proven today (re-runnable / live) | Not claimed |
+|---|---|
+| pytest 327/327, eval 70/70, unsafe auto-fix 0 (commands above + `gatekeeper_cloud.eval`) | No traction, users, pilots, revenue, or SLA |
+| Live demo + GitHub Action proven on this repo's own PRs (#3 ESCALATE, #4 ALLOW_FIX, #6 comment dedupe) | Not proven live on a real fork PR (needs a second GitHub account) |
+| Span-gate citation check, multi-turn file fetch (max 3), live OSV.dev retrieval, red-team live LLM | LLM reviewer real-world catch rate: 0/48 screened PRs — reported as a negative, not a win |
+| Deterministic gate 24/24 vs LLM-only 9/24 on 24 adversarial cases | No claim the gate catches arbitrary logic bugs in arbitrary PRs |
 CI green on code HEAD `02a810d`: [run 47715150288](https://github.com/HasanAsgap/gatekeeper-cloud/actions/runs/47715150288) (test job success; dogfood skipped — push, not PR). The Fork-PR Commenter workflow fired on the r13 push and skipped cleanly (run 47688717200 — push, not PR; see below).
 
 **Neuro-symbolic pipeline + live LLM reviewer: a PR safety gate where agents know when to STOP.**
