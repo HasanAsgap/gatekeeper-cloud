@@ -42,8 +42,7 @@ get a validated patch proposal (a real unified diff a human applies) —
 nothing is ever applied automatically. Anything destructive, ambiguous,
 or injected is STOPPED and escalated to a human with evidence.
 
-Built for the **Zyrelyx Global AI Hackathon** (Dec 1–7, 2026 sprint, $15,000
-winner-take-all). **Live demo: https://gatekeeper-cloud.vercel.app/** (Vercel
+Built for the Zyrelyx Global AI Hackathon (build & submission window Dec 1-31, 2026; $15,000 prize pool — 1st $7,000, 2nd $5,000, 3rd $3,000 cash). Live demo: https://gatekeeper-cloud.vercel.app/ (Vercel
 Hobby $0, deployed Dec 1, 2026, 15:17 WIB — no card, no payment). Try
 `/healthz` for liveness, or run a fixture PR from the dashboard — no tokens,
 no signup.
@@ -51,8 +50,9 @@ no signup.
 [![uptime](https://github.com/HasanAsgap/gatekeeper-cloud/actions/workflows/uptime.yml/badge.svg)](https://github.com/HasanAsgap/gatekeeper-cloud/actions/workflows/uptime.yml) [![CI](https://github.com/HasanAsgap/gatekeeper-cloud/actions/workflows/ci.yml/badge.svg)](https://github.com/HasanAsgap/gatekeeper-cloud/actions/workflows/ci.yml)
 
 > **Sprint honesty statement.** All application code, agent prompts, and agent
-> logic in this repository were written during the Zyrelyx sprint window,
-> **Dec 1, 2026 12:00 WIB (00:00 EST) – Dec 7, 2026**. Nothing was copied from
+> logic in this repository were written during the Zyrelyx sprint window
+> (core build **Dec 1, 2026 12:00 WIB (00:00 EST) – Dec 7, 2026**; submission
+> window runs to Dec 31, 2026). Nothing was copied from
 > any earlier project. The *concept* descends from Gatekeeper (Agentware
 > hackathon, Nov 28 – Dec 1, 2026) — same author, same "know when to stop"
 > idea — but the codebase is entirely fresh: a deployed pipeline service
